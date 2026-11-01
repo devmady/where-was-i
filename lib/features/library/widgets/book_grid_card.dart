@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/database/app_database.dart' show Book;
@@ -5,38 +6,26 @@ import '../../../core/database/tables.dart' show BookStatus;
 import '../../../core/date_labels.dart';
 import '../models/book_extensions.dart';
 import 'book_cover.dart';
+import 'cover_move_overlay.dart';
 import 'progress_bar.dart';
 
 /// One book in the library grid: the cover, and a single line about where
-/// the reader is with it.
-class BookGridCard extends StatelessWidget {
-  const BookGridCard({super.key, required this.book, required this.onTap});
+/// the reader is with it. Holding the cover opens two bubbles to move the
+/// book to another category.
+class BookGridCard extends StatefulWidget {
+  const BookGridCard({
+    super.key,
+    required this.book,
+    required this.onTap,
+    this.onMove,
+  });
 
   final Book book;
   final VoidCallback onTap;
 
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      onTap: onTap,
-      label: '${book.title}. ${_statusText(book)}',
-      child: ExcludeSemantics(
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              BookCover(book: book),
-              const SizedBox(height: 8),
-              _StatusLine(book: book),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  /// Called with the category the cover was dropped on. When null, holding the
+  /// cover does nothing.
+  final ValueChanged<BookStatus>? onMove;
 
   static String _statusText(Book book) {
     final fraction = book.progressFraction;
@@ -47,6 +36,108 @@ class BookGridCard extends StatelessWidget {
       BookStatus.finished => 'Finished',
       BookStatus.wantToRead => 'Want to read',
     };
+  }
+
+  @override
+  State<BookGridCard> createState() => _BookGridCardState();
+}
+
+class _BookGridCardState extends State<BookGridCard> {
+  static const Duration _holdDuration = Duration(milliseconds: 1600);
+
+  final GlobalKey _coverKey = GlobalKey();
+  CoverMoveSession? _session;
+  bool _lifted = false;
+
+  @override
+  void dispose() {
+    _session?.cancel();
+    super.dispose();
+  }
+
+  void _startMove(LongPressStartDetails details) {
+    final onMove = widget.onMove;
+    final box = _coverKey.currentContext?.findRenderObject();
+    if (onMove == null || box is! RenderBox || !box.attached) return;
+
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    final session = CoverMoveSession.start(
+      context: context,
+      book: widget.book,
+      coverRect: rect,
+      pointer: details.globalPosition,
+      onMoved: onMove,
+      onClosed: () {
+        if (mounted) setState(() => _lifted = false);
+      },
+    );
+    if (session == null) return;
+
+    _session = session;
+    setState(() => _lifted = true);
+  }
+
+  void _endMove() {
+    _session?.release();
+    _session = null;
+  }
+
+  void _cancelMove() {
+    _session?.cancel();
+    _session = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final book = widget.book;
+
+    return Semantics(
+      button: true,
+      onTap: widget.onTap,
+      label: '${book.title}. ${BookGridCard._statusText(book)}',
+      child: ExcludeSemantics(
+        child: RawGestureDetector(
+          gestures: widget.onMove == null
+              ? const <Type, GestureRecognizerFactory>{}
+              : <Type, GestureRecognizerFactory>{
+                  LongPressGestureRecognizer:
+                      GestureRecognizerFactoryWithHandlers<
+                          LongPressGestureRecognizer>(
+                    () => LongPressGestureRecognizer(
+                      duration: _holdDuration,
+                      postAcceptSlopTolerance: null,
+                    ),
+                    (recognizer) {
+                      recognizer.onLongPressStart = _startMove;
+                      recognizer.onLongPressMoveUpdate = (details) {
+                        _session?.update(details.globalPosition);
+                      };
+                      recognizer.onLongPressEnd = (details) {
+                        _endMove();
+                      };
+                      recognizer.onLongPressCancel = _cancelMove;
+                    },
+                  ),
+                },
+          child: InkWell(
+            onTap: widget.onTap,
+            borderRadius: BorderRadius.circular(8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AnimatedOpacity(
+                  opacity: _lifted ? 0.3 : 1,
+                  duration: const Duration(milliseconds: 160),
+                  child: BookCover(key: _coverKey, book: book),
+                ),
+                const SizedBox(height: 8),
+                _StatusLine(book: book),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

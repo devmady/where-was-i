@@ -447,6 +447,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   final book = visible[index];
                   return BookGridCard(
                     book: book,
+                    onMove: (status) {
+                      unawaited(
+                        BookRepository.instance.moveToStatus(book.id, status),
+                      );
+                    },
                     onTap: () => Navigator.of(context).push<void>(
                       MaterialPageRoute<void>(
                         builder: (_) => BookDetailScreen(bookId: book.id),

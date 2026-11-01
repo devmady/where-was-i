@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
@@ -36,7 +37,11 @@ class BackupFormatException implements Exception {
 /// Everything the UI does with books. Screens call this instead of touching
 /// the database directly, so rules (like logging progress) live in one place.
 class BookRepository {
-  BookRepository(this._db);
+  BookRepository(this._db) {
+    // Books that already sit on their last page as reading are finished once
+    // at startup. Failing here must never stop the app from opening.
+    unawaited(finishCompletedBooks().catchError((Object error) {}));
+  }
 
   /// App-wide instance (no dependency-injection package yet).
   static final BookRepository instance = BookRepository(AppDatabase());
@@ -99,8 +104,9 @@ class BookRepository {
   /// home screen widget, which is saved later than it happened. It defaults
   /// to now.
   ///
-  /// Reaching the last page does not finish the book by itself; the UI can
-  /// offer that (see markFinished).
+  /// Reaching the last page finishes the book on its own: the status becomes
+  /// finished and the finish date is stamped. This needs the total page count,
+  /// so a book without one is finished only by markFinished.
   Future<void> updatePage(int bookId, int page, {DateTime? at}) {
     return _db.transaction(() async {
       final book = await (_db.select(_db.books)
@@ -115,6 +121,8 @@ class BookRepository {
 
       final now = at ?? DateTime.now();
       final startsNow = book.status == BookStatus.wantToRead;
+      final reachedEnd = total != null && total > 0 && next >= total;
+      final finishesNow = reachedEnd && book.status != BookStatus.finished;
 
       await _db.into(_db.progressEntries).insert(
             ProgressEntriesCompanion.insert(
@@ -128,10 +136,39 @@ class BookRepository {
         BooksCompanion(
           currentPage: Value(next),
           updatedAt: Value(now),
-          status: Value(startsNow ? BookStatus.reading : book.status),
-          startedAt: Value(book.startedAt ?? (startsNow ? now : null)),
+          status: Value(
+            finishesNow
+                ? BookStatus.finished
+                : (startsNow ? BookStatus.reading : book.status),
+          ),
+          startedAt: Value(
+            book.startedAt ?? ((startsNow || finishesNow) ? now : null),
+          ),
+          finishedAt: Value(finishesNow ? now : book.finishedAt),
         ),
       );
+    });
+  }
+
+  /// Finishes every reading book whose page has reached its total. Safe to
+  /// run any number of times. The finish date is the last time the book was
+  /// touched, and the order of the books does not change.
+  Future<void> finishCompletedBooks() {
+    return _db.transaction(() async {
+      final books = await _db.select(_db.books).get();
+      for (final book in books) {
+        final total = book.totalPages;
+        if (book.status != BookStatus.reading) continue;
+        if (total == null || total <= 0 || book.currentPage < total) continue;
+
+        await (_db.update(_db.books)..where((b) => b.id.equals(book.id))).write(
+          BooksCompanion(
+            status: const Value(BookStatus.finished),
+            startedAt: Value(book.startedAt ?? book.updatedAt),
+            finishedAt: Value(book.finishedAt ?? book.updatedAt),
+          ),
+        );
+      }
     });
   }
 
@@ -164,6 +201,42 @@ class BookRepository {
           currentPage: Value(lastPage),
           startedAt: Value(book.startedAt ?? now),
           finishedAt: Value(now),
+          updatedAt: Value(now),
+        ),
+      );
+    });
+  }
+
+  /// Moves a book to another category from the Library. Finished works like
+  /// the finish button. Reading and want to read send the book back to page 0,
+  /// log that step back, and clear the finish date. Reading also stamps a new
+  /// start date.
+  Future<void> moveToStatus(int bookId, BookStatus status) {
+    if (status == BookStatus.finished) return markFinished(bookId);
+
+    return _db.transaction(() async {
+      final book = await (_db.select(_db.books)
+            ..where((b) => b.id.equals(bookId)))
+          .getSingleOrNull();
+      if (book == null || book.status == status) return;
+
+      final now = DateTime.now();
+      if (book.currentPage != 0) {
+        await _db.into(_db.progressEntries).insert(
+              ProgressEntriesCompanion.insert(
+                bookId: bookId,
+                page: 0,
+                pagesAdded: -book.currentPage,
+                loggedAt: now,
+              ),
+            );
+      }
+      await (_db.update(_db.books)..where((b) => b.id.equals(bookId))).write(
+        BooksCompanion(
+          status: Value(status),
+          currentPage: const Value(0),
+          startedAt: Value(status == BookStatus.reading ? now : null),
+          finishedAt: const Value(null),
           updatedAt: Value(now),
         ),
       );
