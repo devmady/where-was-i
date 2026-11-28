@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../core/theme/app_fonts.dart';
+import '../../../shared/state/data_eraser.dart';
 import '../../../shared/widgets/coming_soon.dart';
 import '../../library/state/book_repository.dart';
 import '../state/profile_store.dart';
@@ -193,13 +194,14 @@ class _BackupScreenState extends State<BackupScreen> {
         ),
         SettingsSection(
           label: 'Start over',
-          footnote: 'Back up first. Erasing cannot be undone.',
+          footnote: 'Back up first. Erasing cannot be undone. Backup files you '
+              'saved or shared stay where you put them.',
           child: SettingsGroup(
             children: [
               SettingsRow(
                 icon: Icons.delete_outline,
                 title: 'Erase all data',
-                subtitle: 'Deletes every book and all progress',
+                subtitle: 'Deletes everything the app has saved',
                 destructive: true,
                 trailing: SettingsTrailing.none,
                 onTap: () => _confirmErase(context),
@@ -226,11 +228,34 @@ class _BackupScreenState extends State<BackupScreen> {
     );
 
     if (confirmed != true || !context.mounted) return;
-    await BookRepository.instance.eraseAll();
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('All books and progress erased.'),
+
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    setState(() => _working = true);
+
+    final List<String> leftovers;
+    try {
+      leftovers = await DataEraser.eraseEverything();
+    } catch (error) {
+      if (mounted) setState(() => _working = false);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Could not erase your data: $error'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    // The app is back at its first launch, so go back to the first screen.
+    navigator.popUntil((route) => route.isFirst);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          leftovers.isEmpty
+              ? 'Everything was erased.'
+              : 'Erased, but could not remove: ${leftovers.join(', ')}.',
+        ),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -267,8 +292,11 @@ class _BackupScreenState extends State<BackupScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'This permanently deletes $booksText and all your reading '
-              'progress from this device. There is no way to get it back.',
+              'This permanently deletes $booksText, your reading progress, '
+              'your name and photo, your settings and every cover picture '
+              'from this device. The app goes back to how it was on the '
+              'first day. There is no way to get it back. Backup files you '
+              'saved or shared stay where you put them.',
             ),
             const SizedBox(height: 12),
             Text(
@@ -374,8 +402,8 @@ class _EraseCountdownDialogState extends State<_EraseCountdownDialog>
         children: [
           const Text(
             'The timer has ended and nothing has been erased yet. Tap Erase '
-            'everything to permanently delete all your books and reading '
-            'progress from this device.',
+            'everything to permanently delete everything the app has saved '
+            'on this device.',
           ),
           const SizedBox(height: 12),
           Text(
@@ -452,8 +480,8 @@ class _EraseCountdownDialogState extends State<_EraseCountdownDialog>
           ),
           const SizedBox(height: 20),
           Text(
-            'Your books and progress will be deleted when the timer ends. '
-            'Tap Stop to keep them.',
+            'When the timer ends you will be asked one last time. Tap Stop '
+            'to keep your data.',
             textAlign: TextAlign.center,
             style: textTheme.bodyMedium,
           ),
@@ -500,9 +528,9 @@ class _BackupStatus extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                'Your library lives only on this device, so a backup is '
-                'your safety copy. Backup files do not include cover '
-                'images.',
+                'Your library lives only on this device. The app never backs it '
+                'up by itself, so a backup happens only when you make one. '
+                'Backup files do not include cover images.',
                 style: textTheme.bodyLarge?.copyWith(
                   fontSize: 15,
                   height: 1.45,

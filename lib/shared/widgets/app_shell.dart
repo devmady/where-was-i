@@ -7,6 +7,7 @@ import 'package:home_widget/home_widget.dart';
 import '../../features/home/screens/home_screen.dart';
 import '../../features/library/screens/library_screen.dart';
 import '../../features/library/widgets/add_book_sheet.dart';
+import '../../features/onboarding/state/first_run_tour.dart';
 import '../../features/profile/screens/profile_screen.dart';
 import 'main_nav_bar.dart';
 
@@ -45,15 +46,22 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    _pageController.addListener(_publishTab);
     _listenForWidgetTaps();
   }
 
   @override
   void dispose() {
     _widgetTaps?.cancel();
+    _pageController.removeListener(_publishTab);
     _pageController.dispose();
     _librarySearchOpen.dispose();
     super.dispose();
+  }
+
+  /// Tells the first run tour which of the three screens is showing.
+  void _publishTab() {
+    FirstRunTour.instance.setTab(_currentIndex);
   }
 
   /// Listens for taps on the home screen widget, both the tap that started

@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../../../core/database/app_database.dart' show Book;
 import '../../../core/database/tables.dart' show BookStatus;
 import '../../../core/date_labels.dart';
+import '../../onboarding/state/first_run_tour.dart';
+import '../../onboarding/widgets/tour_anchor.dart';
 import '../models/book_extensions.dart';
 import 'book_cover.dart';
 import 'cover_move_overlay.dart';
@@ -48,10 +50,12 @@ class _BookGridCardState extends State<BookGridCard> {
   final GlobalKey _coverKey = GlobalKey();
   CoverMoveSession? _session;
   bool _lifted = false;
+  bool _reportedMove = false;
 
   @override
   void dispose() {
     _session?.cancel();
+    if (_reportedMove) FirstRunTour.instance.setMoveActive(false);
     super.dispose();
   }
 
@@ -61,6 +65,9 @@ class _BookGridCardState extends State<BookGridCard> {
     if (onMove == null || box is! RenderBox || !box.attached) return;
 
     final rect = box.localToGlobal(Offset.zero) & box.size;
+    // The first run tour hides its dimming while the bubbles are open.
+    _reportedMove = true;
+    FirstRunTour.instance.setMoveActive(true);
     final session = CoverMoveSession.start(
       context: context,
       book: widget.book,
@@ -68,10 +75,16 @@ class _BookGridCardState extends State<BookGridCard> {
       pointer: details.globalPosition,
       onMoved: onMove,
       onClosed: () {
+        _reportedMove = false;
+        FirstRunTour.instance.setMoveActive(false);
         if (mounted) setState(() => _lifted = false);
       },
     );
-    if (session == null) return;
+    if (session == null) {
+      _reportedMove = false;
+      FirstRunTour.instance.setMoveActive(false);
+      return;
+    }
 
     _session = session;
     setState(() => _lifted = true);
@@ -125,10 +138,14 @@ class _BookGridCardState extends State<BookGridCard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                AnimatedOpacity(
-                  opacity: _lifted ? 0.3 : 1,
-                  duration: const Duration(milliseconds: 160),
-                  child: BookCover(key: _coverKey, book: book),
+                TourAnchor(
+                  target: TourTarget.cover,
+                  bookId: book.id,
+                  child: AnimatedOpacity(
+                    opacity: _lifted ? 0.3 : 1,
+                    duration: const Duration(milliseconds: 160),
+                    child: BookCover(key: _coverKey, book: book),
+                  ),
                 ),
                 const SizedBox(height: 8),
                 _StatusLine(book: book),

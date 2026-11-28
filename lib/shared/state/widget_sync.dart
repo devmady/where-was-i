@@ -31,6 +31,7 @@ class WidgetSync {
   static const String _booksKey = 'books_json';
   static const String _themeKey = 'widget_theme_mode';
   static const String _pendingKey = 'pending_progress_json';
+  static const String _currentBookKey = 'widget_current_book_id';
 
   static bool _started = false;
   static bool _applying = false;
@@ -64,6 +65,18 @@ class WidgetSync {
     pushTheme();
     themeMode.addListener(pushTheme);
     widgetThemeMode.addListener(pushTheme);
+  }
+
+  /// Removes everything the widget keeps: the books it shows, the pages it
+  /// queued, which book it is on and its theme. The widget then shows its
+  /// empty state. Used by Erase all data.
+  static Future<void> eraseWidgetData() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    const keys = <String>[_booksKey, _themeKey, _pendingKey, _currentBookKey];
+    for (final key in keys) {
+      await HomeWidget.saveWidgetData<String>(key, null);
+    }
+    await HomeWidget.updateWidget(androidName: _androidProvider);
   }
 
   static void _listenToBooks() {

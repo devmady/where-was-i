@@ -6,6 +6,7 @@ import '../../../core/app_info.dart';
 import '../../../core/theme/app_fonts.dart';
 import '../../../main.dart' show widgetThemeNotifier;
 import '../../../shared/widgets/content_column.dart';
+import '../../onboarding/widgets/tour_anchor.dart';
 import '../models/reminder_settings.dart';
 import '../models/user_profile.dart';
 import '../state/profile_store.dart';
@@ -81,13 +82,16 @@ class ProfileScreen extends StatelessWidget {
                   children: [
                     ValueListenableBuilder<DateTime?>(
                       valueListenable: store.lastBackup,
-                      builder: (context, last, _) => SettingsRow(
-                        icon: Icons.download_outlined,
-                        title: 'Data & backup',
-                        subtitle: last == null
-                            ? 'Last backup: never'
-                            : 'Last backup: ${MaterialLocalizations.of(context).formatShortMonthDay(last)}',
-                        onTap: () => _push(context, const BackupScreen()),
+                      builder: (context, last, _) => TourAnchor(
+                        target: TourTarget.profileBackup,
+                        child: SettingsRow(
+                          icon: Icons.download_outlined,
+                          title: 'Data & backup',
+                          subtitle: last == null
+                              ? 'Last backup: never'
+                              : 'Last backup: ${MaterialLocalizations.of(context).formatShortMonthDay(last)}',
+                          onTap: () => _push(context, const BackupScreen()),
+                        ),
                       ),
                     ),
                   ],

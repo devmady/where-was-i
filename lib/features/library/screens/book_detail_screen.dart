@@ -6,6 +6,7 @@ import '../../../core/date_labels.dart';
 import '../../../core/theme/app_fonts.dart';
 import '../../../core/theme/app_theme.dart' show AppTagColors;
 import '../../../shared/widgets/content_column.dart';
+import '../../onboarding/widgets/tour_anchor.dart';
 import '../../profile/widgets/settings_widgets.dart';
 import '../models/book_extensions.dart';
 import '../state/book_repository.dart';
@@ -213,14 +214,17 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
   Widget _backButton(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
 
-    return IconButton.outlined(
-      tooltip: 'Back',
-      onPressed: () => Navigator.of(context).maybePop(),
-      icon: const Icon(Icons.arrow_back, size: 20),
-      style: IconButton.styleFrom(
-        fixedSize: const Size(40, 40),
-        side: BorderSide(color: colors.outline),
-        foregroundColor: colors.onSurface,
+    return TourAnchor(
+      target: TourTarget.detailBack,
+      child: IconButton.outlined(
+        tooltip: 'Back',
+        onPressed: () => Navigator.of(context).maybePop(),
+        icon: const Icon(Icons.arrow_back, size: 20),
+        style: IconButton.styleFrom(
+          fixedSize: const Size(40, 40),
+          side: BorderSide(color: colors.outline),
+          foregroundColor: colors.onSurface,
+        ),
       ),
     );
   }
@@ -375,10 +379,14 @@ class _ProgressCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 20),
-            FilledButton(
-              onPressed: () => showUpdatePageSheet(context, book),
-              style: buttonStyle,
-              child: const Text('Update page'),
+            TourAnchor(
+              target: TourTarget.detailAction,
+              bookId: book.id,
+              child: FilledButton(
+                onPressed: () => showUpdatePageSheet(context, book),
+                style: buttonStyle,
+                child: const Text('Update page'),
+              ),
             ),
             const SizedBox(height: 4),
             TextButton.icon(
@@ -407,10 +415,14 @@ class _ProgressCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 16),
-            FilledButton(
-              onPressed: () => showUpdatePageSheet(context, book),
-              style: buttonStyle,
-              child: const Text('Start reading'),
+            TourAnchor(
+              target: TourTarget.detailAction,
+              bookId: book.id,
+              child: FilledButton(
+                onPressed: () => showUpdatePageSheet(context, book),
+                style: buttonStyle,
+                child: const Text('Start reading'),
+              ),
             ),
           ],
         );

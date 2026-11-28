@@ -92,7 +92,7 @@ class AboutScreen extends StatelessWidget {
             ),
             SettingsRow(
               icon: Icons.flag_outlined,
-              title: 'Report a issue on GitHub',
+              title: 'Report an issue on GitHub',
               subtitle: 'Opens the issue tracker',
               trailing: SettingsTrailing.external,
               onTap: () => _openLink(context, kIssuesUrl),

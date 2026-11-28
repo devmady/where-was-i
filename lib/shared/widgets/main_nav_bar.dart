@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../features/onboarding/widgets/tour_anchor.dart';
+
 /// Floating rounded-pill nav bar: Library / Home / Profile, icon-only.
 /// The active icon is shown as a filled teal circle; inactive icons
 /// are plain outline icons in muted secondary text color.
@@ -31,6 +33,13 @@ class MainNavBar extends StatelessWidget {
 
   /// Only Home opens the add-book sheet on a long press.
   static const _addBookIndexes = {1};
+
+  /// What the first run tour points at for each icon.
+  static const _tourTargets = [
+    TourTarget.navLibrary,
+    TourTarget.navHome,
+    TourTarget.navProfile,
+  ];
 
   /// The current page as a fraction, for example 0.4 while the strip is
   /// partway between Library and Home. Before the page view has measured
@@ -70,13 +79,16 @@ class MainNavBar extends StatelessWidget {
                       (1 - (page - index).abs()).clamp(0.0, 1.0).toDouble();
                   return Padding(
                     padding: EdgeInsets.only(left: index == 0 ? 0 : 28),
-                    child: _NavCircle(
-                      icon: _icons[index],
-                      closeness: closeness,
-                      onTap: () => onTap(index),
-                      onLongPress: _addBookIndexes.contains(index)
-                          ? onAddBookLongPress
-                          : null,
+                    child: TourAnchor(
+                      target: _tourTargets[index],
+                      child: _NavCircle(
+                        icon: _icons[index],
+                        closeness: closeness,
+                        onTap: () => onTap(index),
+                        onLongPress: _addBookIndexes.contains(index)
+                            ? onAddBookLongPress
+                            : null,
+                      ),
                     ),
                   );
                 }),

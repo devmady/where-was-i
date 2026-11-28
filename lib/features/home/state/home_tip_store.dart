@@ -33,6 +33,12 @@ class HomeTipStore {
     }
   }
 
+  /// Shows the tip again, as on a first launch. Used by Erase all data, which
+  /// clears the saved choice itself.
+  void reset() {
+    visible.value = true;
+  }
+
   Future<void> dismiss() async {
     visible.value = false;
     try {

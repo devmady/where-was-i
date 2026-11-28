@@ -52,6 +52,16 @@ class ImageStorage {
     return destination;
   }
 
+  /// Deletes the whole covers folder, which holds every cover picture and the
+  /// profile photo. Used by Erase all data.
+  static Future<void> deleteAll() async {
+    final directory = await getApplicationSupportDirectory();
+    final coversDir = Directory(p.join(directory.path, 'covers'));
+    if (await coversDir.exists()) {
+      await coversDir.delete(recursive: true);
+    }
+  }
+
   /// Deletes a saved photo, if it exists. Safe to call with an old path that
   /// is about to be replaced.
   static Future<void> deleteIfExists(String? path) async {

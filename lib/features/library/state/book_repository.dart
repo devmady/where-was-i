@@ -309,12 +309,15 @@ class BookRepository {
     });
   }
 
-  /// Deletes every book and all progress. Used by Erase all data.
-  Future<void> eraseAll() {
-    return _db.transaction(() async {
+  /// Deletes every book and all progress, then rewrites the database file so
+  /// the deleted rows are gone from the file as well, not only from the
+  /// tables. Used by Erase all data.
+  Future<void> eraseAll() async {
+    await _db.transaction(() async {
       await _db.delete(_db.progressEntries).go();
       await _db.delete(_db.books).go();
     });
+    await _db.customStatement('VACUUM');
   }
 
   /// Serializes every book and every progress entry to a single JSON

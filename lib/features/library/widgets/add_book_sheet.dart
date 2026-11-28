@@ -14,6 +14,7 @@ import '../../../shared/state/image_storage.dart';
 import '../../../shared/widgets/dashed_border.dart';
 import '../../../shared/widgets/field_decoration.dart';
 import '../../../shared/widgets/segmented_choice.dart';
+import '../../onboarding/widgets/tour_overlay.dart';
 import '../models/book_extensions.dart';
 import '../state/book_repository.dart';
 
@@ -251,6 +252,7 @@ class _AddBookSheetState extends State<_AddBookSheet> {
                 color: colors.onSurface,
               ),
             ),
+            const TourSheetHint(),
             const SizedBox(height: 20),
             TextField(
               controller: _title,

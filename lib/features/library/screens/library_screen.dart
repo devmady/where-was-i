@@ -12,6 +12,7 @@ import '../../../core/theme/app_fonts.dart';
 import '../../../main.dart' show widgetThemeNotifier;
 import '../../../shared/widgets/content_column.dart';
 import '../../../shared/widgets/field_decoration.dart';
+import '../../onboarding/widgets/tour_anchor.dart';
 import '../state/book_repository.dart';
 import '../widgets/add_book_sheet.dart';
 import '../widgets/book_grid_card.dart';
@@ -289,30 +290,36 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
         if (_canPinWidget) ...[
           const SizedBox(width: 10),
-          Listener(
-            onPointerDown: _startWidgetHold,
-            onPointerMove: _moveWidgetHold,
-            onPointerUp: (_) => _cancelWidgetHold(),
-            onPointerCancel: (_) => _cancelWidgetHold(),
-            child: IconButton.outlined(
-              tooltip:
-                  'Add widget to home screen. Hold for 3 seconds to switch the widget theme.',
-              onPressed: _requestWidgetPin,
-              icon: const Icon(Icons.widgets_outlined, size: 20),
-              style: IconButton.styleFrom(
-                fixedSize: const Size(40, 40),
-                side: BorderSide(color: colors.outline),
-                foregroundColor: colors.onSurface,
+          TourAnchor(
+            target: TourTarget.libraryWidget,
+            child: Listener(
+              onPointerDown: _startWidgetHold,
+              onPointerMove: _moveWidgetHold,
+              onPointerUp: (_) => _cancelWidgetHold(),
+              onPointerCancel: (_) => _cancelWidgetHold(),
+              child: IconButton.outlined(
+                tooltip:
+                    'Add widget to home screen. Hold for 3 seconds to switch the widget theme.',
+                onPressed: _requestWidgetPin,
+                icon: const Icon(Icons.widgets_outlined, size: 20),
+                style: IconButton.styleFrom(
+                  fixedSize: const Size(40, 40),
+                  side: BorderSide(color: colors.outline),
+                  foregroundColor: colors.onSurface,
+                ),
               ),
             ),
           ),
         ],
         const SizedBox(width: 10),
-        IconButton.filled(
-          tooltip: 'Add a book',
-          onPressed: () => showAddBookSheet(context),
-          icon: const Icon(Icons.add, size: 22),
-          style: IconButton.styleFrom(fixedSize: const Size(40, 40)),
+        TourAnchor(
+          target: TourTarget.libraryAdd,
+          child: IconButton.filled(
+            tooltip: 'Add a book',
+            onPressed: () => showAddBookSheet(context),
+            icon: const Icon(Icons.add, size: 22),
+            style: IconButton.styleFrom(fixedSize: const Size(40, 40)),
+          ),
         ),
       ],
     );

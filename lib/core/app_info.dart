@@ -25,7 +25,7 @@ class AppInfo {
 /// Set by AppInfo.load() at startup. Falls back to this literal if load()
 /// was never called or the platform lookup failed, so the app never shows
 /// a blank version string.
-String kAppVersion = '0.1.0';
+String kAppVersion = '0.8.0';
 
 /// Public repository and issue tracker, opened from the About screen.
 const String kSourceUrl = 'https://github.com/devmady/where-was-i';

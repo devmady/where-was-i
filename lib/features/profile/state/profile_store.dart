@@ -84,6 +84,26 @@ class ProfileStore {
   /// Reads the saved values. Safe to call more than once.
   Future<void> load() => _loading ??= _load();
 
+  /// Puts the profile, the reminders and the last backup date back to how
+  /// they are on a first launch, without saving anything. Used by Erase all
+  /// data, which clears every saved value itself.
+  Future<void> resetToDefaults() async {
+    await load();
+    profile.removeListener(_saveProfile);
+    reminders.removeListener(_saveReminders);
+    lastBackup.removeListener(_saveLastBackup);
+    profile.value = UserProfile(
+      name: UserProfile.defaultName,
+      yearlyGoal: 24,
+      since: DateTime.now(),
+    );
+    reminders.value = ReminderSettings.defaults;
+    lastBackup.value = null;
+    profile.addListener(_saveProfile);
+    reminders.addListener(_saveReminders);
+    lastBackup.addListener(_saveLastBackup);
+  }
+
   Future<void> _load() async {
     try {
       // Profile

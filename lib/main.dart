@@ -3,8 +3,11 @@ import 'core/app_info.dart';
 import 'core/state/theme_mode_store.dart';
 import 'core/state/widget_theme_store.dart';
 import 'core/theme/app_theme.dart';
+import 'features/onboarding/screens/onboarding_gate.dart';
+import 'features/onboarding/state/first_run_tour.dart';
+import 'features/onboarding/state/onboarding_store.dart';
+import 'features/onboarding/widgets/tour_overlay.dart';
 import 'shared/state/widget_sync.dart';
-import 'shared/widgets/app_shell.dart';
 
 /// Holds the current theme mode so it can be read and changed from
 /// anywhere (e.g. the Profile screen's theme toggle) without a full
@@ -18,19 +21,35 @@ final ValueNotifier<ThemeMode> widgetThemeNotifier = ValueNotifier(ThemeMode.sys
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   themeModeNotifier.value = await ThemeModeStore.load();
-  themeModeNotifier.addListener(() {
-    ThemeModeStore.save(themeModeNotifier.value);
-  });
+  themeModeNotifier.addListener(_saveThemeMode);
   widgetThemeNotifier.value = await WidgetThemeStore.load();
-  widgetThemeNotifier.addListener(() {
-    WidgetThemeStore.save(widgetThemeNotifier.value);
-  });
+  widgetThemeNotifier.addListener(_saveWidgetTheme);
   await AppInfo.load();
+  await OnboardingStore.instance.load();
   WidgetSync.start(
     themeMode: themeModeNotifier,
     widgetThemeMode: widgetThemeNotifier,
   );
   runApp(const WhereWasIApp());
+}
+
+void _saveThemeMode() {
+  ThemeModeStore.save(themeModeNotifier.value);
+}
+
+void _saveWidgetTheme() {
+  WidgetThemeStore.save(widgetThemeNotifier.value);
+}
+
+/// Puts both themes back to following the phone, without saving them. Used
+/// by Erase all data, which clears every saved value itself.
+void resetThemesToSystem() {
+  themeModeNotifier.removeListener(_saveThemeMode);
+  widgetThemeNotifier.removeListener(_saveWidgetTheme);
+  themeModeNotifier.value = ThemeMode.system;
+  widgetThemeNotifier.value = ThemeMode.system;
+  themeModeNotifier.addListener(_saveThemeMode);
+  widgetThemeNotifier.addListener(_saveWidgetTheme);
 }
 
 class WhereWasIApp extends StatelessWidget {
@@ -47,7 +66,11 @@ class WhereWasIApp extends StatelessWidget {
           theme: AppTheme.light,
           darkTheme: AppTheme.dark,
           themeMode: themeMode,
-          home: const AppShell(),
+          navigatorObservers: [FirstRunTour.instance.routeObserver],
+          builder: (context, child) {
+            return TourHost(child: child ?? const SizedBox.shrink());
+          },
+          home: const OnboardingGate(),
         );
       },
     );
