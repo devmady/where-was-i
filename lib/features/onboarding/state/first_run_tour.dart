@@ -1,12 +1,10 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
-import 'package:home_widget/home_widget.dart';
 
 import '../../../core/database/app_database.dart' show Book;
 import '../../../core/database/tables.dart' show BookStatus;
+import '../../../shared/state/widget_sync.dart';
 import '../../home/state/home_tip_store.dart';
 import '../../library/state/book_repository.dart';
 import 'onboarding_store.dart';
@@ -15,6 +13,7 @@ import 'onboarding_store.dart';
 /// do the real thing on the real app.
 enum TourStep {
   addBook,
+  bubbleHow,
   moveBook,
   logPage,
   home,
@@ -262,15 +261,11 @@ class FirstRunTour {
     _enter(first);
   }
 
-  Future<bool> _checkWidgetSupport() async {
-    if (defaultTargetPlatform != TargetPlatform.android) return false;
-    try {
-      return await HomeWidget.isRequestPinWidgetSupported() == true;
-    } catch (error) {
-      debugPrint('FirstRunTour: could not check widget support ($error)');
-      return false;
-    }
-  }
+  Future<bool> _checkWidgetSupport() => WidgetSync.canAddWidget();
+
+  /// Whether the hands on cover move can run now. The picture that explains
+  /// the bubbles uses it to say Try it or Next.
+  bool get canTryMove => _enterable(TourStep.moveBook);
 
   List<TourStep> _buildPlan() {
     final withBooks = OnboardingStore.instance.tourBookId != -1;
@@ -350,6 +345,7 @@ class FirstRunTour {
         return book != null && book.status != BookStatus.finished;
       case TourStep.widget:
         return _widgetSupported;
+      case TourStep.bubbleHow:
       case TourStep.home:
       case TourStep.holdHome:
       case TourStep.backup:
@@ -425,6 +421,7 @@ class FirstRunTour {
         return tab.value == 1 && routes.value.pageDepth <= 1;
       case TourStep.holdHome:
         return _modalSeen && !routes.value.modalOpen;
+      case TourStep.bubbleHow:
       case TourStep.widget:
       case TourStep.backup:
       case TourStep.finish:

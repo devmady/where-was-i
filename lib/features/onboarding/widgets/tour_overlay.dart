@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import '../../../core/database/tables.dart' show BookStatus;
 import '../../../core/theme/app_fonts.dart';
 import '../state/first_run_tour.dart';
+import 'bubble_demo.dart';
 
 /// Puts the tour overlay above the whole app, including pushed screens and
 /// open sheets. Used once, in the MaterialApp builder.
@@ -93,6 +94,7 @@ class _Prompt {
     this.primaryLabel,
     this.showSkipTour = true,
     this.showSkipStep = true,
+    this.showBubbleDemo = false,
   });
 
   /// Changes whenever the message changes, so the card can animate.
@@ -106,6 +108,9 @@ class _Prompt {
   final String? primaryLabel;
   final bool showSkipTour;
   final bool showSkipStep;
+
+  /// Shows the little looping picture of the cover bubbles on the card.
+  final bool showBubbleDemo;
 
   /// A prompt that points at something needs that something on screen.
   bool get needsTarget => mode == _PromptMode.scrim && target != null;
@@ -304,6 +309,7 @@ class _TourOverlayState extends State<TourOverlay>
             body: 'That is the shortcut. Add a book, or just close it.',
           );
         case TourStep.addBook:
+        case TourStep.bubbleHow:
         case TourStep.moveBook:
         case TourStep.home:
         case TourStep.widget:
@@ -357,6 +363,18 @@ class _TourOverlayState extends State<TourOverlay>
           target: TourTarget.libraryAdd,
           circular: true,
         );
+      case TourStep.bubbleHow:
+        return _Prompt(
+          id: 'bubble-how',
+          title: 'Move books with bubbles',
+          body: 'Press and hold a cover for about a second and a half. Two '
+              'bubbles pop up, one for each other shelf. Drag the cover onto '
+              'a bubble and let go. Moving a book back to Reading or Want to '
+              'read sets its page to 0.',
+          primaryLabel: _tour.canTryMove ? 'Try it' : 'Next',
+          showSkipStep: false,
+          showBubbleDemo: true,
+        );
       case TourStep.moveBook:
         final drop = book?.status == BookStatus.wantToRead
             ? 'Reading'
@@ -400,7 +418,7 @@ class _TourOverlayState extends State<TourOverlay>
         return const _Prompt(
           id: 'widget',
           title: 'Put it on your home screen',
-          body: 'This button adds the Where Was I? widget to your phone. '
+          body: 'This button adds the Where Was I? widget to your home screen. '
               'Hold it for 3 seconds to switch the widget between light and '
               'dark. Pages you set on the widget show up here the next time '
               'you open the app.',
@@ -443,6 +461,7 @@ class _TourOverlayState extends State<TourOverlay>
         return 0;
       case TourStep.backup:
         return 2;
+      case TourStep.bubbleHow:
       case TourStep.home:
       case TourStep.holdHome:
       case TourStep.finish:
@@ -573,14 +592,12 @@ class _TourOverlayState extends State<TourOverlay>
   ) {
     final padding = MediaQuery.paddingOf(context);
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final bottomInset = keyboard > padding.bottom ? keyboard : padding.bottom;
+    final room = _screen.height - padding.top - bottomInset - 24;
+    final maxHeight = room < 220 ? 220.0 : room;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        padding.top + 12,
-        16,
-        (keyboard > padding.bottom ? keyboard : padding.bottom) + 12,
-      ),
+      padding: EdgeInsets.fromLTRB(16, padding.top + 12, 16, bottomInset + 12),
       child: AnimatedAlign(
         alignment: centered
             ? Alignment.center
@@ -603,14 +620,14 @@ class _TourOverlayState extends State<TourOverlay>
           },
           child: KeyedSubtree(
             key: ValueKey<String>(prompt.id),
-            child: _buildCard(context, prompt),
+            child: _buildCard(context, prompt, maxHeight),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildCard(BuildContext context, _Prompt prompt) {
+  Widget _buildCard(BuildContext context, _Prompt prompt, double maxHeight) {
     final colors = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final plan = _tour.plan;
@@ -621,19 +638,24 @@ class _TourOverlayState extends State<TourOverlay>
       container: true,
       liveRegion: true,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
+        constraints: BoxConstraints(maxWidth: 440, maxHeight: maxHeight),
         child: Material(
           color: colors.surface,
           elevation: 8,
           shadowColor: colors.shadow,
           borderRadius: BorderRadius.circular(22),
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _Dots(count: plan.length, index: index),
+                if (prompt.showBubbleDemo)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 10),
+                    child: Center(child: BubbleDemo()),
+                  ),
                 const SizedBox(height: 14),
                 Text(
                   prompt.title,

@@ -67,6 +67,21 @@ class WidgetSync {
     widgetThemeMode.addListener(pushTheme);
   }
 
+  /// Whether the widget can be added from inside the app on this device. The
+  /// Library button and the first run tour both ask here, so when the widget
+  /// comes to other systems this is the one place to change. For now only
+  /// Android has it, and adding from the app needs Android 8 or newer plus a
+  /// launcher that allows it.
+  static Future<bool> canAddWidget() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return false;
+    try {
+      return await HomeWidget.isRequestPinWidgetSupported() == true;
+    } catch (error) {
+      debugPrint('WidgetSync: could not check widget support ($error)');
+      return false;
+    }
+  }
+
   /// Removes everything the widget keeps: the books it shows, the pages it
   /// queued, which book it is on and its theme. The widget then shows its
   /// empty state. Used by Erase all data.

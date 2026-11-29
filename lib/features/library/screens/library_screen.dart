@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:home_widget/home_widget.dart';
@@ -10,6 +9,7 @@ import '../../../core/database/app_database.dart' show Book;
 import '../../../core/database/tables.dart' show BookStatus;
 import '../../../core/theme/app_fonts.dart';
 import '../../../main.dart' show widgetThemeNotifier;
+import '../../../shared/state/widget_sync.dart';
 import '../../../shared/widgets/content_column.dart';
 import '../../../shared/widgets/field_decoration.dart';
 import '../../onboarding/widgets/tour_anchor.dart';
@@ -85,17 +85,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     });
   }
 
-  /// Only Android has the widget so far, and pinning needs Android 8 or newer
-  /// plus a launcher that allows it. The button stays hidden otherwise.
+  /// The widget button stays hidden when the widget cannot be added from here.
+  /// The first run tour asks the same question, so the two always agree.
   Future<void> _checkWidgetPinSupport() async {
-    if (defaultTargetPlatform != TargetPlatform.android) return;
-    try {
-      final supported = await HomeWidget.isRequestPinWidgetSupported();
-      if (!mounted || supported != true) return;
-      setState(() => _canPinWidget = true);
-    } catch (error) {
-      debugPrint('LibraryScreen: could not check widget pin support ($error)');
-    }
+    final supported = await WidgetSync.canAddWidget();
+    if (!mounted || !supported) return;
+    setState(() => _canPinWidget = true);
   }
 
   /// Asks Android to add the Where Was I widget to the home screen. The
