@@ -7,6 +7,7 @@ import '../../features/library/state/book_repository.dart';
 import '../../features/onboarding/state/first_run_tour.dart';
 import '../../features/onboarding/state/onboarding_store.dart';
 import '../../features/profile/state/profile_store.dart';
+import '../../features/profile/state/reminder_service.dart';
 import '../../main.dart' show resetThemesToSystem;
 import 'image_storage.dart';
 import 'widget_sync.dart';
@@ -45,6 +46,7 @@ class DataEraser {
 
     await step('cover pictures', ImageStorage.deleteAll);
     await step('temporary files', _clearTemporaryFiles);
+    await step('reminders', ReminderService.instance.cancelAll);
 
     // Put the screens back to their defaults without saving anything. Every
     // saved value is cleared in one go a little further down.

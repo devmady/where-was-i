@@ -1,77 +1,130 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../../../core/app_info.dart';
 import '../models/reminder_settings.dart';
 import '../state/profile_store.dart';
+import '../state/reminder_service.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/sub_screen_scaffold.dart';
 
 /// Daily reading reminder: on/off, time, and which days.
 ///
-/// Pending: turning this on must (1) ask for the OS notification
-/// permission and (2) schedule local notifications (e.g. with
-/// flutter_local_notifications); changing time/days must reschedule. Also
-/// handle the permission denied case with a way to open system settings.
+/// Turning it on asks the phone for permission to show notifications. When
+/// the phone says no, the switch stays off and a note explains how to allow
+/// them. The scheduling itself lives in ReminderService.
 class RemindersScreen extends StatelessWidget {
   const RemindersScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
     final store = ProfileStore.instance;
+    final service = ReminderService.instance;
+    final supported = service.isSupported;
 
     return ValueListenableBuilder<ReminderSettings>(
       valueListenable: store.reminders,
       builder: (context, reminders, _) {
-        return SubScreenScaffold(
-          title: 'Reminders',
-          children: [
-            SettingsGroup(
+        return ValueListenableBuilder<bool>(
+          valueListenable: service.blocked,
+          builder: (context, blocked, _) {
+            return SubScreenScaffold(
+              title: 'Reminders',
               children: [
-                _ReminderSwitchRow(
-                  value: reminders.enabled,
-                  onChanged: (on) {
-                    store.reminders.value = reminders.copyWith(enabled: on);
-                  },
-                ),
-              ],
-            ),
-            // Time, days and preview stay visible but inert while off.
-            AnimatedOpacity(
-              duration: const Duration(milliseconds: 150),
-              opacity: reminders.enabled ? 1 : 0.4,
-              child: IgnorePointer(
-                ignoring: !reminders.enabled,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                SettingsGroup(
                   children: [
-                    SettingsGroup(
-                      children: [
-                        SettingsRow(
-                          icon: Icons.schedule_outlined,
-                          title: 'Time',
-                          value: reminders.time.format(context),
-                          onTap: () => _pickTime(context),
-                        ),
-                        _DaysRow(reminders: reminders),
-                      ],
-                    ),
-                    const SizedBox(height: 28),
-                    SettingsSection(
-                      label: 'How it will look',
-                      child: _NotificationPreview(time: reminders.time),
+                    _ReminderSwitchRow(
+                      value: reminders.enabled,
+                      onChanged: supported ? _toggle : null,
                     ),
                   ],
                 ),
-              ),
-            ),
-            const SettingsFootnote(
-              'Reminders are scheduled on this device. '
-              'Nothing is sent to a server.',
-            ),
-          ],
+                if (supported && blocked)
+                  const SettingsGroup(children: [_BlockedNotice()]),
+                // Time, days and preview stay visible but inert while off.
+                AnimatedOpacity(
+                  duration: const Duration(milliseconds: 150),
+                  opacity: supported && reminders.enabled ? 1 : 0.4,
+                  child: IgnorePointer(
+                    ignoring: !supported || !reminders.enabled,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SettingsGroup(
+                          children: [
+                            SettingsRow(
+                              icon: Icons.schedule_outlined,
+                              title: 'Time',
+                              value: reminders.time.format(context),
+                              onTap: () => _pickTime(context),
+                            ),
+                            _DaysRow(reminders: reminders),
+                          ],
+                        ),
+                        const SizedBox(height: 28),
+                        SettingsSection(
+                          label: 'How it will look',
+                          child: ValueListenableBuilder<String>(
+                            valueListenable: service.body,
+                            builder: (context, text, _) => _NotificationPreview(
+                              time: reminders.time,
+                              text: text,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 28),
+                        SettingsGroup(
+                          children: [
+                            SettingsRow(
+                              icon: Icons.notifications_active_outlined,
+                              title: 'Send a test reminder',
+                              trailing: SettingsTrailing.none,
+                              onTap: _sendTest,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                SettingsFootnote(_footnote(supported)),
+              ],
+            );
+          },
         );
       },
     );
+  }
+
+  static String _footnote(bool supported) {
+    if (!supported) {
+      return 'Reminders are not available on this system yet.';
+    }
+    const base = 'Reminders are scheduled on this device. '
+        'Nothing is sent to a server.';
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return "$base If a reminder does not arrive, allow $kAppName to run "
+          "in the background in your phone's battery settings.";
+    }
+    return base;
+  }
+
+  /// Turning on needs the phone's permission. Without it the switch stays
+  /// off and the note under the switch explains what to do.
+  Future<void> _toggle(bool on) async {
+    final store = ProfileStore.instance;
+    if (!on) {
+      store.reminders.value = store.reminders.value.copyWith(enabled: false);
+      return;
+    }
+    final allowed = await ReminderService.instance.requestPermission();
+    if (!allowed) return;
+    store.reminders.value = store.reminders.value.copyWith(enabled: true);
+  }
+
+  Future<void> _sendTest() async {
+    await ReminderService.instance.showTest();
   }
 
   Future<void> _pickTime(BuildContext context) async {
@@ -89,16 +142,17 @@ class _ReminderSwitchRow extends StatelessWidget {
   const _ReminderSwitchRow({required this.value, required this.onChanged});
 
   final bool value;
-  final ValueChanged<bool> onChanged;
+  final ValueChanged<bool>? onChanged;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final change = onChanged;
 
     return MergeSemantics(
       child: InkWell(
-        onTap: () => onChanged(!value),
+        onTap: change == null ? null : () => change(!value),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Row(
@@ -125,10 +179,40 @@ class _ReminderSwitchRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 16),
-              Switch(value: value, onChanged: onChanged),
+              Switch(value: value, onChanged: change),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Shown when the phone is blocking notifications for this app.
+class _BlockedNotice extends StatelessWidget {
+  const _BlockedNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Notifications are turned off for $kAppName in your phone '
+            'settings, so a reminder cannot show.',
+            style: textTheme.bodyMedium?.copyWith(color: colors.onSurface),
+          ),
+          const SizedBox(height: 4),
+          TextButton(
+            onPressed: ReminderService.instance.openSystemSettings,
+            child: const Text('Open notification settings'),
+          ),
+        ],
       ),
     );
   }
@@ -247,16 +331,13 @@ class _DayChip extends StatelessWidget {
   }
 }
 
-/// Mock of the notification the reader will get.
-///
-/// Pending: use the real current book and page instead of this sample.
+/// Mock of the notification the reader will get, with the real book and
+/// page.
 class _NotificationPreview extends StatelessWidget {
-  const _NotificationPreview({required this.time});
+  const _NotificationPreview({required this.time, required this.text});
 
   final TimeOfDay time;
-
-  static const String _sampleBody =
-      'Piranesi, page 143. Pick up where you left off.';
+  final String text;
 
   @override
   Widget build(BuildContext context) {
@@ -319,7 +400,7 @@ class _NotificationPreview extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            _sampleBody,
+            text,
             style: textTheme.bodyMedium?.copyWith(
               color: colors.onSurfaceVariant,
             ),

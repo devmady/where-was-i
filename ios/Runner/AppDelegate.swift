@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -7,6 +8,8 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // Lets the daily reading reminder show while the app is open.
+    UNUserNotificationCenter.current().delegate = self as? UNUserNotificationCenterDelegate
     keepOutOfBackups()
     // The database is created after launch, so check again whenever the app
     // goes to the background. That is before the system makes any backup.

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'core/app_info.dart';
 import 'core/state/theme_mode_store.dart';
@@ -7,6 +9,7 @@ import 'features/onboarding/screens/onboarding_gate.dart';
 import 'features/onboarding/state/first_run_tour.dart';
 import 'features/onboarding/state/onboarding_store.dart';
 import 'features/onboarding/widgets/tour_overlay.dart';
+import 'features/profile/state/reminder_service.dart';
 import 'shared/state/widget_sync.dart';
 
 /// Holds the current theme mode so it can be read and changed from
@@ -30,6 +33,7 @@ void main() async {
     themeMode: themeModeNotifier,
     widgetThemeMode: widgetThemeNotifier,
   );
+  unawaited(ReminderService.instance.start());
   runApp(const WhereWasIApp());
 }
 
