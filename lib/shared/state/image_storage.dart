@@ -26,7 +26,7 @@ class ImageStorage {
         imageQuality: 85,
       );
       if (picked == null) return null;
-      return _saveCopy(picked, prefix: prefix);
+      return await _saveCopy(picked, prefix: prefix);
     } catch (error) {
       debugPrint('ImageStorage: could not pick an image ($error)');
       return null;

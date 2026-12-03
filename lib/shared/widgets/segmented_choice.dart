@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class SegmentOption<T> {
   const SegmentOption({required this.value, required this.label});

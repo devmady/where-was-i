@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A small looping picture of the cover bubbles. A finger presses and holds a
 /// cover, two bubbles open beside it, and the cover is dragged onto one.

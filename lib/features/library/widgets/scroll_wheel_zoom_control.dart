@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A small metal-styled control for zooming the Library grid's card
 /// size — a smooth horizontal cylinder with knurled ridges cut into

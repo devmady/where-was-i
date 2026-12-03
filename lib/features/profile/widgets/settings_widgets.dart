@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A small label above a SettingsGroup (Preferences, Your data, ...),
 /// with an optional footnote underneath.

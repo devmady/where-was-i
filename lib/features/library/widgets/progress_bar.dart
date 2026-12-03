@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A slim progress bar. Teal fill means where you are now, matching the
 /// app's primary accent used for active state elsewhere (nav bar, buttons).
