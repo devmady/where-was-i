@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:home_widget/home_widget.dart';
 
 import '../../../core/database/app_database.dart' show Book;
 import '../../../core/database/tables.dart' show BookStatus;
@@ -13,7 +14,6 @@ import 'onboarding_store.dart';
 /// do the real thing on the real app.
 enum TourStep {
   addBook,
-  bubbleHow,
   moveBook,
   logPage,
   home,
@@ -66,6 +66,11 @@ abstract class TourAnchorHandle {
 
   /// Where the anchor is on screen, or null when it cannot be measured.
   Rect? get rect;
+
+  /// Scrolls the list the anchor sits in so its middle lands at centerY, a
+  /// height in logical pixels from the top of the screen. Does nothing when
+  /// the anchor sits in no vertical list.
+  void bringIntoView(double centerY);
 }
 
 /// Tells the tour which screens are open, by watching the navigator.
@@ -171,10 +176,15 @@ class FirstRunTour {
   bool _started = false;
   bool _widgetSupported = false;
 
+  // While the widget step shows, a timer looks for the widget being added.
+  Timer? _widgetWatch;
+  int _widgetsAtEntry = 0;
+
   // Facts captured when a step begins, so the step can tell what changed.
   BookStatus? _statusAtEntry;
   int _pageAtEntry = 0;
   bool _modalSeen = false;
+  bool _pageSeen = false;
 
   /// The steps this reader will go through, used for the progress dots.
   List<TourStep> get plan => _plan;
@@ -222,6 +232,19 @@ class FirstRunTour {
     return null;
   }
 
+  /// Scrolls the screen holding a target so the target comes into view.
+  /// Does nothing when the target is not built or sits in no scrollable.
+  void bringIntoView(TourTarget target, {int? bookId, required double centerY}) {
+    final list = _anchors[target];
+    if (list == null) return;
+    for (final anchor in list) {
+      if (bookId != null && anchor.bookId != bookId) continue;
+      if (anchor.rect == null) continue;
+      anchor.bringIntoView(centerY);
+      return;
+    }
+  }
+
   // Starting.
 
   /// Starts the tour, or carries on where it stopped. Does nothing when the
@@ -263,10 +286,6 @@ class FirstRunTour {
 
   Future<bool> _checkWidgetSupport() => WidgetSync.canAddWidget();
 
-  /// Whether the hands on cover move can run now. The picture that explains
-  /// the bubbles uses it to say Try it or Next.
-  bool get canTryMove => _enterable(TourStep.moveBook);
-
   List<TourStep> _buildPlan() {
     final withBooks = OnboardingStore.instance.tourBookId != -1;
     return <TourStep>[
@@ -303,6 +322,7 @@ class FirstRunTour {
   /// Forgets everything and stops, so the tour can start again from the top.
   /// Used by Erase all data.
   void reset() {
+    _stopWidgetWatch();
     _booksSub?.cancel();
     _booksSub = null;
     _started = false;
@@ -312,6 +332,7 @@ class FirstRunTour {
     _statusAtEntry = null;
     _pageAtEntry = 0;
     _modalSeen = false;
+    _pageSeen = false;
     tab.value = 1;
     moveActive.value = false;
     current.value = null;
@@ -323,6 +344,7 @@ class FirstRunTour {
   }
 
   void _finish() {
+    _stopWidgetWatch();
     current.value = null;
     _booksSub?.cancel();
     _booksSub = null;
@@ -345,7 +367,6 @@ class FirstRunTour {
         return book != null && book.status != BookStatus.finished;
       case TourStep.widget:
         return _widgetSupported;
-      case TourStep.bubbleHow:
       case TourStep.home:
       case TourStep.holdHome:
       case TourStep.backup:
@@ -365,11 +386,14 @@ class FirstRunTour {
     }
 
     final book = tourBook;
+    _stopWidgetWatch();
     _modalSeen = false;
+    _pageSeen = false;
     _statusAtEntry = book?.status;
     _pageAtEntry = book?.currentPage ?? 0;
 
     current.value = step;
+    if (step == TourStep.widget) unawaited(_startWidgetWatch());
     unawaited(OnboardingStore.instance.saveTour(step: step.index));
     if (step == TourStep.finish) {
       // The last card explains the Home shortcut, so the small tip on Home
@@ -377,6 +401,45 @@ class FirstRunTour {
       unawaited(HomeTipStore.instance.dismiss());
     }
     _evaluate();
+  }
+
+  // The widget step.
+
+  /// Counts the widgets of this app on the home screen, or minus one when
+  /// the phone cannot say.
+  Future<int> _installedWidgetCount() async {
+    try {
+      return (await HomeWidget.getInstalledWidgets()).length;
+    } catch (error) {
+      debugPrint('FirstRunTour: could not count widgets ($error)');
+      return -1;
+    }
+  }
+
+  /// While the widget step is showing, looks once a second for a new widget
+  /// on the home screen. The tour moves on by itself once the reader has
+  /// confirmed adding one, not when the button is only pressed.
+  Future<void> _startWidgetWatch() async {
+    final before = await _installedWidgetCount();
+    if (before < 0 || current.value != TourStep.widget) return;
+    _widgetsAtEntry = before;
+    _widgetWatch?.cancel();
+    _widgetWatch = Timer.periodic(const Duration(seconds: 1), (_) async {
+      if (current.value != TourStep.widget) {
+        _stopWidgetWatch();
+        return;
+      }
+      final now = await _installedWidgetCount();
+      if (current.value == TourStep.widget && now > _widgetsAtEntry) {
+        _stopWidgetWatch();
+        advance();
+      }
+    });
+  }
+
+  void _stopWidgetWatch() {
+    _widgetWatch?.cancel();
+    _widgetWatch = null;
   }
 
   // Watching what the reader does.
@@ -403,6 +466,9 @@ class FirstRunTour {
     if (step == TourStep.holdHome && routes.value.modalOpen) {
       _modalSeen = true;
     }
+    if (step == TourStep.backup && routes.value.pageDepth > 1) {
+      _pageSeen = true;
+    }
     if (_isDone(step)) advance();
   }
 
@@ -421,11 +487,13 @@ class FirstRunTour {
         return tab.value == 1 && routes.value.pageDepth <= 1;
       case TourStep.holdHome:
         return _modalSeen && !routes.value.modalOpen;
-      case TourStep.bubbleHow:
-      case TourStep.widget:
       case TourStep.backup:
+        // The reader opened Data and backup and came back.
+        return _pageSeen && routes.value.pageDepth <= 1;
+      case TourStep.widget:
       case TourStep.finish:
-        // The reader moves on with the button on the card.
+        // The widget step moves on by itself when the widget is added, see
+        // the widget watch. Otherwise the reader uses the button on the card.
         return false;
     }
   }

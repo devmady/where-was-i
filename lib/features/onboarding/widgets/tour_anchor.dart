@@ -62,5 +62,23 @@ class _TourAnchorState extends State<TourAnchor> implements TourAnchorHandle {
   }
 
   @override
+  void bringIntoView(double centerY) {
+    final box = rect;
+    if (!mounted || box == null) return;
+    final scrollable = Scrollable.maybeOf(context, axis: Axis.vertical);
+    if (scrollable == null) return;
+    final position = scrollable.position;
+    final target = (position.pixels + box.center.dy - centerY)
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    if ((target - position.pixels).abs() < 1) return;
+    position.animateTo(
+      target,
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeInOutCubic,
+    );
+  }
+
+  @override
   Widget build(BuildContext context) => widget.child;
 }

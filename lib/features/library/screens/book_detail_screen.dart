@@ -15,8 +15,6 @@ import '../widgets/book_cover.dart';
 import '../widgets/progress_bar.dart';
 import '../widgets/update_page_sheet.dart';
 
-enum _BookAction { edit, delete }
-
 /// One book: its cover, where the reader is, recent page updates, and the
 /// actions to update, edit, finish or delete it.
 class BookDetailScreen extends StatefulWidget {
@@ -104,15 +102,18 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     children: [
                       _backButton(context),
                       const Spacer(),
-                      _MoreMenu(
-                        onSelected: (action) {
-                          switch (action) {
-                            case _BookAction.edit:
-                              showAddBookSheet(context, editing: book);
-                            case _BookAction.delete:
-                              _confirmDelete(book);
-                          }
-                        },
+                      _HeaderIconButton(
+                        tooltip: 'Edit',
+                        icon: Icons.edit_outlined,
+                        onPressed: () =>
+                            showAddBookSheet(context, editing: book),
+                      ),
+                      const SizedBox(width: 8),
+                      _HeaderIconButton(
+                        tooltip: 'Delete',
+                        icon: Icons.delete_outline,
+                        destructive: true,
+                        onPressed: () => _confirmDelete(book),
                       ),
                     ],
                   ),
@@ -230,36 +231,31 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
   }
 }
 
-class _MoreMenu extends StatelessWidget {
-  const _MoreMenu({required this.onSelected});
+class _HeaderIconButton extends StatelessWidget {
+  const _HeaderIconButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+    this.destructive = false,
+  });
 
-  final ValueChanged<_BookAction> onSelected;
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onPressed;
+  final bool destructive;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
 
-    return SizedBox(
-      width: 40,
-      height: 40,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(color: colors.outline),
-        ),
-        child: PopupMenuButton<_BookAction>(
-          tooltip: 'More',
-          padding: EdgeInsets.zero,
-          icon: Icon(Icons.more_vert, size: 20, color: colors.onSurface),
-          onSelected: onSelected,
-          itemBuilder: (context) => [
-            const PopupMenuItem(value: _BookAction.edit, child: Text('Edit')),
-            PopupMenuItem(
-              value: _BookAction.delete,
-              child: Text('Delete', style: TextStyle(color: colors.error)),
-            ),
-          ],
-        ),
+    return IconButton.outlined(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(icon, size: 20),
+      style: IconButton.styleFrom(
+        fixedSize: const Size(40, 40),
+        side: BorderSide(color: colors.outline),
+        foregroundColor: destructive ? colors.error : colors.onSurface,
       ),
     );
   }

@@ -42,7 +42,7 @@ class RemindersScreen extends StatelessWidget {
                 ),
                 if (supported && blocked)
                   const SettingsGroup(children: [_BlockedNotice()]),
-                // Time, days and preview stay visible but inert while off.
+                // Time and days stay visible but inert while off.
                 AnimatedOpacity(
                   duration: const Duration(milliseconds: 150),
                   opacity: supported && reminders.enabled ? 1 : 0.4,
@@ -62,28 +62,6 @@ class RemindersScreen extends StatelessWidget {
                             _DaysRow(reminders: reminders),
                           ],
                         ),
-                        const SizedBox(height: 28),
-                        SettingsSection(
-                          label: 'How it will look',
-                          child: ValueListenableBuilder<String>(
-                            valueListenable: service.body,
-                            builder: (context, text, _) => _NotificationPreview(
-                              time: reminders.time,
-                              text: text,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 28),
-                        SettingsGroup(
-                          children: [
-                            SettingsRow(
-                              icon: Icons.notifications_active_outlined,
-                              title: 'Send a test reminder',
-                              trailing: SettingsTrailing.none,
-                              onTap: _sendTest,
-                            ),
-                          ],
-                        ),
                       ],
                     ),
                   ),
@@ -101,11 +79,11 @@ class RemindersScreen extends StatelessWidget {
     if (!supported) {
       return 'Reminders are not available on this system yet.';
     }
-    const base = 'Reminders are scheduled on this device. '
-        'Nothing is sent to a server.';
+    const base = 'Your reminders stay on this device. Nothing is sent anywhere.';
     if (defaultTargetPlatform == TargetPlatform.android) {
-      return "$base If a reminder does not arrive, allow $kAppName to run "
-          "in the background in your phone's battery settings.";
+      return '$base\n\nNot getting your reminder? Some phones pause apps in '
+          'the background. In your phone settings, allow $kAppName to start '
+          'automatically and run in the background.';
     }
     return base;
   }
@@ -121,10 +99,6 @@ class RemindersScreen extends StatelessWidget {
     final allowed = await ReminderService.instance.requestPermission();
     if (!allowed) return;
     store.reminders.value = store.reminders.value.copyWith(enabled: true);
-  }
-
-  Future<void> _sendTest() async {
-    await ReminderService.instance.showTest();
   }
 
   Future<void> _pickTime(BuildContext context) async {
@@ -326,86 +300,6 @@ class _DayChip extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// Mock of the notification the reader will get, with the real book and
-/// page.
-class _NotificationPreview extends StatelessWidget {
-  const _NotificationPreview({required this.time, required this.text});
-
-  final TimeOfDay time;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: colors.outlineVariant),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 20,
-                height: 20,
-                decoration: BoxDecoration(
-                  color: colors.primary,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Icon(
-                  Icons.bookmark_border,
-                  size: 12,
-                  color: colors.onPrimary,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  kAppName,
-                  style: textTheme.bodySmall?.copyWith(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              Text(
-                time.format(context),
-                style: textTheme.bodySmall?.copyWith(
-                  fontSize: 13,
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Time to read',
-            style: textTheme.bodyMedium?.copyWith(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              color: colors.onSurface,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            text,
-            style: textTheme.bodyMedium?.copyWith(
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-        ],
       ),
     );
   }

@@ -7,7 +7,6 @@ import 'package:flutter/scheduler.dart';
 import '../../../core/database/tables.dart' show BookStatus;
 import '../../../core/theme/app_fonts.dart';
 import '../state/first_run_tour.dart';
-import 'bubble_demo.dart';
 
 /// Puts the tour overlay above the whole app, including pushed screens and
 /// open sheets. Used once, in the MaterialApp builder.
@@ -94,7 +93,7 @@ class _Prompt {
     this.primaryLabel,
     this.showSkipTour = true,
     this.showSkipStep = true,
-    this.showBubbleDemo = false,
+    this.scrollIntoView = false,
   });
 
   /// Changes whenever the message changes, so the card can animate.
@@ -109,8 +108,8 @@ class _Prompt {
   final bool showSkipTour;
   final bool showSkipStep;
 
-  /// Shows the little looping picture of the cover bubbles on the card.
-  final bool showBubbleDemo;
+  /// Scrolls the list so the target is in view before it is pointed at.
+  final bool scrollIntoView;
 
   /// A prompt that points at something needs that something on screen.
   bool get needsTarget => mode == _PromptMode.scrim && target != null;
@@ -152,6 +151,7 @@ class _TourOverlayState extends State<TourOverlay>
   Rect? _targetRect;
   Rect? _fromRect;
   Size _screen = Size.zero;
+  String? _scrolledFor;
   bool _keyboardUp = false;
   bool _reduceMotion = false;
 
@@ -222,9 +222,23 @@ class _TourOverlayState extends State<TourOverlay>
   void _recompute() {
     if (!mounted) return;
     var prompt = _buildPrompt();
+    if (prompt?.id != _scrolledFor) _scrolledFor = null;
     Rect? rect;
     if (prompt != null && prompt.needsTarget) {
       rect = _tour.rectOf(prompt.target!, bookId: prompt.bookId);
+      if (rect != null &&
+          prompt.scrollIntoView &&
+          _scrolledFor == null &&
+          !_isComfortablyVisible(rect)) {
+        // Something the reader cannot reach under the dimming, such as a row
+        // below the fold, is scrolled into view once, then followed.
+        _scrolledFor = prompt.id;
+        _tour.bringIntoView(
+          prompt.target!,
+          bookId: prompt.bookId,
+          centerY: _screen.height * 0.4,
+        );
+      }
       if (rect != null && !_isOnScreen(rect)) rect = null;
       if (rect == null) {
         // The thing to point at is not showing yet, so show nothing.
@@ -254,6 +268,14 @@ class _TourOverlayState extends State<TourOverlay>
     _syncMotion();
   }
 
+  /// Whether a target sits clear of the status bar and the floating nav bar.
+  bool _isComfortablyVisible(Rect rect) {
+    if (_screen == Size.zero) return true;
+    final padding = MediaQuery.paddingOf(context);
+    return rect.top >= padding.top + 8 &&
+        rect.bottom <= _screen.height - padding.bottom - 140;
+  }
+
   bool _isOnScreen(Rect rect) {
     if (_screen == Size.zero) return true;
     return rect.overlaps(Offset.zero & _screen);
@@ -281,14 +303,10 @@ class _TourOverlayState extends State<TourOverlay>
     // The cover bubbles are open: keep out of the way and just remind.
     if (_tour.moveActive.value) {
       if (step != TourStep.moveBook) return null;
-      final drop = book?.status == BookStatus.wantToRead
-          ? 'Reading'
-          : 'Want to read';
-      return _Prompt(
+      return const _Prompt(
         id: 'pill-move',
         mode: _PromptMode.pill,
-        body: 'Drop the cover on $drop. Not on Finished, that would finish '
-            'the book.',
+        body: 'Drag the cover onto any bubble and let go.',
       );
     }
 
@@ -309,7 +327,6 @@ class _TourOverlayState extends State<TourOverlay>
             body: 'That is the shortcut. Add a book, or just close it.',
           );
         case TourStep.addBook:
-        case TourStep.bubbleHow:
         case TourStep.moveBook:
         case TourStep.home:
         case TourStep.widget:
@@ -363,30 +380,15 @@ class _TourOverlayState extends State<TourOverlay>
           target: TourTarget.libraryAdd,
           circular: true,
         );
-      case TourStep.bubbleHow:
-        return _Prompt(
-          id: 'bubble-how',
-          title: 'Move books with bubbles',
-          body: 'Press and hold a cover for about a second and a half. Two '
-              'bubbles pop up, one for each other shelf. Drag the cover onto '
-              'a bubble and let go. Moving a book back to Reading or Want to '
-              'read sets its page to 0.',
-          primaryLabel: _tour.canTryMove ? 'Try it' : 'Next',
-          showSkipStep: false,
-          showBubbleDemo: true,
-        );
       case TourStep.moveBook:
-        final drop = book?.status == BookStatus.wantToRead
-            ? 'Reading'
-            : 'Want to read';
         return _Prompt(
           id: 'move-book',
           title: 'Move a book',
-          body: 'Press and hold the cover for about a second and a half. '
-              'Two bubbles pop up. Drop the cover on $drop. It is safe, this '
-              'book is still on page 0.',
+          body: 'Press and hold the cover, then drop it on any bubble you '
+              'like. Just once.',
           target: TourTarget.cover,
           bookId: book?.id,
+          scrollIntoView: true,
         );
       case TourStep.logPage:
         return _Prompt(
@@ -395,6 +397,7 @@ class _TourOverlayState extends State<TourOverlay>
           body: 'Tap the cover to see where you are in it.',
           target: TourTarget.cover,
           bookId: book?.id,
+          scrollIntoView: true,
         );
       case TourStep.home:
         return const _Prompt(
@@ -435,6 +438,7 @@ class _TourOverlayState extends State<TourOverlay>
               'include cover photos.',
           target: TourTarget.profileBackup,
           primaryLabel: 'Got it',
+          scrollIntoView: true,
         );
       case TourStep.finish:
         return const _Prompt(
@@ -461,7 +465,6 @@ class _TourOverlayState extends State<TourOverlay>
         return 0;
       case TourStep.backup:
         return 2;
-      case TourStep.bubbleHow:
       case TourStep.home:
       case TourStep.holdHome:
       case TourStep.finish:
@@ -651,11 +654,6 @@ class _TourOverlayState extends State<TourOverlay>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _Dots(count: plan.length, index: index),
-                if (prompt.showBubbleDemo)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 10),
-                    child: Center(child: BubbleDemo()),
-                  ),
                 const SizedBox(height: 14),
                 Text(
                   prompt.title,
