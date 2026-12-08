@@ -32,7 +32,7 @@ class ProfileStore {
   final ValueNotifier<UserProfile> profile = ValueNotifier(
     UserProfile(
       name: UserProfile.defaultName,
-      yearlyGoal: 24,
+      yearlyGoal: UserProfile.defaultGoal,
       since: DateTime.now(),
     ),
   );
@@ -94,7 +94,7 @@ class ProfileStore {
     lastBackup.removeListener(_saveLastBackup);
     profile.value = UserProfile(
       name: UserProfile.defaultName,
-      yearlyGoal: 24,
+      yearlyGoal: UserProfile.defaultGoal,
       since: DateTime.now(),
     );
     reminders.value = ReminderSettings.defaults;

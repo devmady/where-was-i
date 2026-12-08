@@ -8,11 +8,12 @@ import '../../../core/theme/app_fonts.dart';
 import '../../../shared/widgets/field_decoration.dart';
 import '../../profile/models/user_profile.dart';
 import '../../profile/state/profile_store.dart';
+import '../../profile/widgets/goal_stepper.dart';
 import '../../profile/widgets/monogram_avatar.dart';
 
-/// The three intro pages a new reader sees once: what the app is, what
-/// happens to their data, and what to call them. The guided tour on the real
-/// app starts right after.
+/// The four intro pages a new reader sees once: what the app is, what
+/// happens to their data, what to call them and their yearly reading goal.
+/// The guided tour on the real app starts right after.
 class IntroScreen extends StatefulWidget {
   const IntroScreen({super.key, required this.onFinished});
 
@@ -24,19 +25,20 @@ class IntroScreen extends StatefulWidget {
 }
 
 class _IntroScreenState extends State<IntroScreen> {
-  static const int _pageCount = 3;
+  static const int _pageCount = 4;
   static const Duration _slide = Duration(milliseconds: 420);
 
   final PageController _pages = PageController();
   final TextEditingController _name = TextEditingController();
 
   int _index = 0;
+  int _goal = UserProfile.defaultGoal;
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_prefillName());
+    unawaited(_prefill());
   }
 
   @override
@@ -46,23 +48,28 @@ class _IntroScreenState extends State<IntroScreen> {
     super.dispose();
   }
 
-  /// A reader who already has a name keeps it in the field.
-  Future<void> _prefillName() async {
+  /// A reader who already has a name or a goal keeps them. A new reader
+  /// starts with an empty name and the default goal.
+  Future<void> _prefill() async {
     try {
       final store = ProfileStore.instance;
       await store.load();
-      final saved = store.profile.value.name;
+      final saved = store.profile.value;
       if (!mounted) return;
-      if (saved == UserProfile.defaultName || _name.text.isNotEmpty) return;
-      _name.text = saved;
+      setState(() => _goal = saved.yearlyGoal);
+      if (saved.name == UserProfile.defaultName || _name.text.isNotEmpty) {
+        return;
+      }
+      _name.text = saved.name;
     } catch (error) {
-      debugPrint('IntroScreen: could not read the saved name ($error)');
+      debugPrint('IntroScreen: could not read the saved profile ($error)');
     }
   }
 
   Future<void> _next() async {
     if (_busy) return;
     if (_index < _pageCount - 1) {
+      FocusScope.of(context).unfocus();
       await _pages.nextPage(duration: _slide, curve: Curves.easeOutCubic);
       return;
     }
@@ -79,6 +86,9 @@ class _IntroScreenState extends State<IntroScreen> {
     FocusScope.of(context).unfocus();
     setState(() => _busy = true);
     try {
+      final store = ProfileStore.instance;
+      await store.load();
+      store.profile.value = store.profile.value.copyWith(yearlyGoal: _goal);
       await widget.onFinished(_name.text.trim());
     } catch (error) {
       debugPrint('IntroScreen: could not finish ($error)');
@@ -112,6 +122,7 @@ class _IntroScreenState extends State<IntroScreen> {
                         _welcomePage(context),
                         _dataPage(context),
                         _namePage(context),
+                        _goalPage(context),
                       ],
                     ),
                   ),
@@ -130,6 +141,7 @@ class _IntroScreenState extends State<IntroScreen> {
     final label = switch (_index) {
       0 => 'Get started',
       1 => 'I understand',
+      2 => 'Next',
       _ => 'Start',
     };
 
@@ -404,6 +416,103 @@ class _IntroScreenState extends State<IntroScreen> {
                   null,
               onSubmitted: (_) => unawaited(_next()),
               decoration: appFieldDecoration(context, label: 'Your name'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _goalPage(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final year = DateTime.now().year;
+
+    return _scrollPage(
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _Reveal(
+            delay: Duration.zero,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: colors.primaryContainer,
+              ),
+              child: SizedBox(
+                width: 96,
+                height: 96,
+                child: Icon(
+                  Icons.flag_outlined,
+                  size: 40,
+                  color: colors.onPrimaryContainer,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+          _Reveal(
+            delay: const Duration(milliseconds: 80),
+            child: Text(
+              'Set a reading goal',
+              textAlign: TextAlign.center,
+              style: AppFonts.serifStyle(
+                size: 28,
+                height: 1.2,
+                color: colors.onSurface,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          _Reveal(
+            delay: const Duration(milliseconds: 140),
+            child: Text(
+              'How many books would you like to finish in $year? You can '
+              'change it any time on your Profile.',
+              textAlign: TextAlign.center,
+              style: textTheme.bodyMedium?.copyWith(
+                height: 1.45,
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+          const SizedBox(height: 28),
+          _Reveal(
+            delay: const Duration(milliseconds: 220),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+              decoration: BoxDecoration(
+                color: colors.surfaceContainer,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Column(
+                children: [
+                  GoalStepper(
+                    large: true,
+                    value: _goal,
+                    onChanged: (value) => setState(() => _goal = value),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _goal == 1 ? 'book in $year' : 'books in $year',
+                    style: textTheme.bodyLarge?.copyWith(
+                      color: colors.onSurface,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          _Reveal(
+            delay: const Duration(milliseconds: 300),
+            child: Text(
+              'Tap to change by one. Hold to go faster.',
+              textAlign: TextAlign.center,
+              style: textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
             ),
           ),
         ],

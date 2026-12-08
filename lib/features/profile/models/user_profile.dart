@@ -12,6 +12,9 @@ class UserProfile {
   });
 
   static const String defaultName = 'Reader';
+
+  /// The goal a new reader starts with, also shown first on the intro.
+  static const int defaultGoal = 24;
   static const int minGoal = 1;
   static const int maxGoal = 365;
 

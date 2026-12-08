@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/theme/app_fonts.dart';
 import '../../../shared/state/image_storage.dart';
 import '../models/user_profile.dart';
 import '../state/profile_store.dart';
+import '../widgets/goal_stepper.dart';
 import '../widgets/monogram_avatar.dart';
 import '../widgets/sub_screen_scaffold.dart';
 
@@ -192,7 +192,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 ),
               ),
               const SizedBox(width: 12),
-              _GoalStepper(
+              GoalStepper(
                 value: _goal,
                 onChanged: (value) => setState(() => _goal = value),
               ),
@@ -207,62 +207,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     return OutlineInputBorder(
       borderRadius: BorderRadius.circular(14),
       borderSide: BorderSide(color: color, width: width),
-    );
-  }
-}
-
-class _GoalStepper extends StatelessWidget {
-  const _GoalStepper({required this.value, required this.onChanged});
-
-  final int value;
-  final ValueChanged<int> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final style = IconButton.styleFrom(
-      fixedSize: const Size(40, 40),
-      side: BorderSide(color: colors.outline),
-    );
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        IconButton.outlined(
-          tooltip: 'Fewer books',
-          onPressed: value > UserProfile.minGoal
-              ? () => onChanged(value - 1)
-              : null,
-          icon: const Icon(Icons.remove, size: 18),
-          style: style,
-        ),
-        Semantics(
-          label: 'Yearly reading goal',
-          value: '$value books',
-          child: ExcludeSemantics(
-            child: SizedBox(
-              width: 44,
-              child: Text(
-                '$value',
-                textAlign: TextAlign.center,
-                style: AppFonts.serifStyle(
-                  size: 22,
-                  height: 1.2,
-                  color: colors.onSurface,
-                ),
-              ),
-            ),
-          ),
-        ),
-        IconButton.outlined(
-          tooltip: 'More books',
-          onPressed: value < UserProfile.maxGoal
-              ? () => onChanged(value + 1)
-              : null,
-          icon: const Icon(Icons.add, size: 18),
-          style: style,
-        ),
-      ],
     );
   }
 }
