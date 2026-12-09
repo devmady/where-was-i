@@ -90,14 +90,41 @@ private val COVER_PLACEHOLDER_COLOR = 0xFF3D5A73.toInt()
  * one. The cover picture is drawn at exactly the size that is left over, so
  * nothing is cut off, and parts that do not fit are left out.
  *
- * Colors. While the app is set to follow the phone, the layouts take their
- * colors from the color resources, which switch with the phone. When the app
- * is set to light or dark, the matching palette is applied on top. That needs
- * Android 12 or newer, and older phones keep following the phone.
+ * Colors. On Android 12 and newer every color is set from code on each draw.
+ * When the widget follows the phone, the colors point at the color resources,
+ * which switch with the phone even while the app is closed. When it is set to
+ * light or dark, the matching palette is used. Setting every color each time
+ * matters, because the launcher reuses the views already on screen and keeps
+ * any color an earlier draw set and a later draw left alone. Older phones
+ * keep the colors from the layouts, which follow the phone.
  */
 class WhereWasIWidgetProvider : HomeWidgetProvider() {
 
     private enum class WidgetSize { SMALL, MEDIUM, LARGE }
+
+    /**
+     * Each color the widget uses, with its color resource for following the
+     * phone and its value in a fixed light or dark palette.
+     */
+    private enum class ColorRole(val resource: Int) {
+        BACKGROUND(R.color.ww_widget_bg),
+        ON_SURFACE(R.color.ww_on_surface),
+        MUTED(R.color.ww_muted),
+        PRIMARY(R.color.ww_primary),
+        ON_PRIMARY(R.color.ww_on_primary),
+        TRACK(R.color.ww_track),
+        BUTTON(R.color.ww_btn);
+
+        fun colorIn(palette: WidgetPalette): Int = when (this) {
+            BACKGROUND -> palette.background
+            ON_SURFACE -> palette.onSurface
+            MUTED -> palette.muted
+            PRIMARY -> palette.primary
+            ON_PRIMARY -> palette.onPrimary
+            TRACK -> palette.track
+            BUTTON -> palette.button
+        }
+    }
 
     private data class WidgetBook(
         val id: Long,
@@ -246,7 +273,7 @@ class WhereWasIWidgetProvider : HomeWidgetProvider() {
         views.setFloat(R.id.ww_btn_prev, "setAlpha", arrowAlpha)
         views.setFloat(R.id.ww_btn_next, "setAlpha", arrowAlpha)
 
-        forcedPalette(prefs)?.let { applyPalette(views, it, size) }
+        applyColors(views, forcedPalette(prefs), size)
 
         bindClicks(context, views, book)
         manager.updateAppWidget(widgetId, views)
@@ -376,12 +403,10 @@ class WhereWasIWidgetProvider : HomeWidgetProvider() {
     }
 
     /**
-     * The palette to apply on top of the layout, or null while the app follows
-     * the phone. Tinting a view from code needs Android 12, so older phones
-     * always follow the phone.
+     * The fixed palette when the widget is set to light or dark, or null when
+     * it follows the phone.
      */
     private fun forcedPalette(prefs: SharedPreferences): WidgetPalette? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         return when (prefs.getString(KEY_THEME_MODE, "system")) {
             "light" -> LIGHT_PALETTE
             "dark" -> DARK_PALETTE
@@ -389,69 +414,79 @@ class WhereWasIWidgetProvider : HomeWidgetProvider() {
         }
     }
 
-    private fun applyPalette(views: RemoteViews, palette: WidgetPalette, size: WidgetSize) {
+    /**
+     * Sets every color of the widget. With a palette the fixed colors are used,
+     * without one the color resources that follow the phone. Needs Android 12,
+     * so older phones keep the colors from the layouts.
+     */
+    private fun applyColors(views: RemoteViews, palette: WidgetPalette?, size: WidgetSize) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
 
-        views.setColorStateList(
-            R.id.ww_root,
-            "setBackgroundTintList",
-            ColorStateList.valueOf(palette.background),
-        )
-        views.setColorStateList(
-            R.id.ww_btn_add,
-            "setBackgroundTintList",
-            ColorStateList.valueOf(palette.primary),
-        )
-        views.setColorStateList(
-            R.id.ww_btn_prev,
-            "setBackgroundTintList",
-            ColorStateList.valueOf(palette.button),
-        )
-        views.setColorStateList(
-            R.id.ww_btn_next,
-            "setBackgroundTintList",
-            ColorStateList.valueOf(palette.button),
-        )
-        views.setColorStateList(
-            R.id.ww_progress,
-            "setProgressTintList",
-            ColorStateList.valueOf(palette.primary),
-        )
-        views.setColorStateList(
-            R.id.ww_progress,
-            "setProgressBackgroundTintList",
-            ColorStateList.valueOf(palette.track),
-        )
+        setTint(views, R.id.ww_root, "setBackgroundTintList", ColorRole.BACKGROUND, palette)
+        setTint(views, R.id.ww_btn_add, "setBackgroundTintList", ColorRole.PRIMARY, palette)
+        setTint(views, R.id.ww_btn_prev, "setBackgroundTintList", ColorRole.BUTTON, palette)
+        setTint(views, R.id.ww_btn_next, "setBackgroundTintList", ColorRole.BUTTON, palette)
+        setTint(views, R.id.ww_progress, "setProgressTintList", ColorRole.PRIMARY, palette)
+        setTint(views, R.id.ww_progress, "setProgressBackgroundTintList", ColorRole.TRACK, palette)
 
-        views.setTextColor(R.id.ww_btn_add, palette.onPrimary)
-        views.setTextColor(R.id.ww_title, palette.onSurface)
-        views.setTextColor(R.id.ww_author, palette.muted)
+        setText(views, R.id.ww_btn_add, ColorRole.ON_PRIMARY, palette)
+        setText(views, R.id.ww_title, ColorRole.ON_SURFACE, palette)
+        setText(views, R.id.ww_author, ColorRole.MUTED, palette)
 
         when (size) {
             WidgetSize.SMALL -> {
-                views.setTextColor(R.id.ww_percent, palette.onSurface)
-                views.setTextColor(R.id.ww_stat_left, palette.muted)
-                views.setTextColor(R.id.ww_btn_prev, palette.muted)
-                views.setTextColor(R.id.ww_btn_next, palette.muted)
+                setText(views, R.id.ww_percent, ColorRole.ON_SURFACE, palette)
+                setText(views, R.id.ww_stat_left, ColorRole.MUTED, palette)
+                setText(views, R.id.ww_btn_prev, ColorRole.MUTED, palette)
+                setText(views, R.id.ww_btn_next, ColorRole.MUTED, palette)
             }
 
             WidgetSize.MEDIUM -> {
-                views.setTextColor(R.id.ww_stat_left, palette.muted)
-                views.setTextColor(R.id.ww_stat_right, palette.onSurface)
-                views.setTextColor(R.id.ww_btn_prev, palette.muted)
-                views.setTextColor(R.id.ww_btn_next, palette.muted)
+                setText(views, R.id.ww_stat_left, ColorRole.MUTED, palette)
+                setText(views, R.id.ww_stat_right, ColorRole.ON_SURFACE, palette)
+                setText(views, R.id.ww_btn_prev, ColorRole.MUTED, palette)
+                setText(views, R.id.ww_btn_next, ColorRole.MUTED, palette)
             }
 
             WidgetSize.LARGE -> {
-                views.setTextColor(R.id.ww_caption, palette.muted)
-                views.setTextColor(R.id.ww_page_number, palette.onSurface)
-                views.setTextColor(R.id.ww_page_total, palette.muted)
-                views.setTextColor(R.id.ww_info_left, palette.muted)
-                views.setTextColor(R.id.ww_info_right, palette.muted)
-                views.setTextColor(R.id.ww_reading_count, palette.muted)
-                views.setTextColor(R.id.ww_btn_prev, palette.onSurface)
-                views.setTextColor(R.id.ww_btn_next, palette.onSurface)
+                setText(views, R.id.ww_caption, ColorRole.MUTED, palette)
+                setText(views, R.id.ww_page_number, ColorRole.ON_SURFACE, palette)
+                setText(views, R.id.ww_page_total, ColorRole.MUTED, palette)
+                setText(views, R.id.ww_info_left, ColorRole.MUTED, palette)
+                setText(views, R.id.ww_info_right, ColorRole.MUTED, palette)
+                setText(views, R.id.ww_reading_count, ColorRole.MUTED, palette)
+                setText(views, R.id.ww_btn_prev, ColorRole.ON_SURFACE, palette)
+                setText(views, R.id.ww_btn_next, ColorRole.ON_SURFACE, palette)
             }
+        }
+    }
+
+    private fun setTint(
+        views: RemoteViews,
+        viewId: Int,
+        method: String,
+        role: ColorRole,
+        palette: WidgetPalette?,
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        if (palette != null) {
+            views.setColorStateList(viewId, method, ColorStateList.valueOf(role.colorIn(palette)))
+        } else {
+            views.setColorStateList(viewId, method, role.resource)
+        }
+    }
+
+    private fun setText(
+        views: RemoteViews,
+        viewId: Int,
+        role: ColorRole,
+        palette: WidgetPalette?,
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        if (palette != null) {
+            views.setTextColor(viewId, role.colorIn(palette))
+        } else {
+            views.setColor(viewId, "setTextColor", role.resource)
         }
     }
 
