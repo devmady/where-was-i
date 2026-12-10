@@ -2,14 +2,21 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../../../core/database/app_database.dart';
 import '../../../core/database/tables.dart';
+import '../../../shared/state/image_storage.dart';
+import '../models/book_extensions.dart' show kTagColorNames;
 import '../models/week_stats.dart';
 
 /// Current shape of the backup JSON. Bump this if the exported fields ever
 /// change in a way that breaks reading an older backup.
 const int kBackupSchemaVersion = 1;
+
+/// The highest page number the app accepts anywhere. Matches the six digits
+/// the page fields allow.
+const int kMaxPage = 999999;
 
 /// A quick look at what's inside a backup file, without touching the
 /// database. Used to show the reader what they're about to restore before
@@ -25,7 +32,7 @@ class BackupPreview {
 }
 
 /// Thrown when a file handed to importBackupJson is not a backup this app
-/// can read.
+/// can read. The message is written for the reader.
 class BackupFormatException implements Exception {
   BackupFormatException(this.message);
   final String message;
@@ -34,17 +41,40 @@ class BackupFormatException implements Exception {
   String toString() => message;
 }
 
+/// A backup file that passed every check, ready to be written.
+class _ParsedBackup {
+  const _ParsedBackup({
+    required this.books,
+    required this.entries,
+    required this.exportedAt,
+  });
+
+  final List<BooksCompanion> books;
+  final List<ProgressEntriesCompanion> entries;
+  final DateTime? exportedAt;
+}
+
 /// Everything the UI does with books. Screens call this instead of touching
 /// the database directly, so rules (like logging progress) live in one place.
+///
+/// The rules:
+/// - A page is always between 0 and the total, when the total is known.
+/// - Saving the last page finishes a reading book. Nothing else changes the
+///   status of a book behind the reader's back.
+/// - Moving a book between shelves keeps the page it is on.
 class BookRepository {
-  BookRepository(this._db) {
-    // Books that already sit on their last page as reading are finished once
-    // at startup. Failing here must never stop the app from opening.
-    unawaited(finishCompletedBooks().catchError((Object error) {}));
-  }
+  BookRepository(this._db);
 
-  /// App-wide instance (no dependency-injection package yet).
-  static final BookRepository instance = BookRepository(AppDatabase());
+  static BookRepository? _instance;
+
+  /// App-wide instance (no dependency-injection package yet). The database
+  /// opens the first time this is read.
+  static BookRepository get instance =>
+      _instance ??= BookRepository(AppDatabase());
+
+  /// Lets tests run the app on an in-memory database.
+  @visibleForTesting
+  static set instance(BookRepository repository) => _instance = repository;
 
   final AppDatabase _db;
 
@@ -60,10 +90,39 @@ class BookRepository {
     return query.watchSingleOrNull();
   }
 
+  Future<Book?> _find(int id) {
+    return (_db.select(_db.books)..where((b) => b.id.equals(id)))
+        .getSingleOrNull();
+  }
+
+  /// True when a book with the same title and author (ignoring case and
+  /// spaces at the ends) is already in the library. excludeId leaves out the
+  /// book being edited.
+  Future<bool> hasSimilarBook({
+    required String title,
+    String? author,
+    int? excludeId,
+  }) async {
+    String norm(String? value) => (value ?? '').trim().toLowerCase();
+    final wantedTitle = norm(title);
+    final wantedAuthor = norm(author);
+    final books = await _db.select(_db.books).get();
+    return books.any(
+      (b) =>
+          b.id != excludeId &&
+          norm(b.title) == wantedTitle &&
+          norm(b.author) == wantedAuthor,
+    );
+  }
+
   /// Adds a book by hand (no online lookups, by design). Returns its id.
   ///
   /// finishedAt lets a reader backfill books they finished earlier; it
-  /// defaults to now when status is finished.
+  /// defaults to now when status is finished. A reading book added on its
+  /// last page is added as finished.
+  ///
+  /// Throws ArgumentError for an empty title or a total below 1. The add
+  /// sheet checks both first, this only guards the database.
   Future<int> addBook({
     required String title,
     String? author,
@@ -74,25 +133,40 @@ class BookRepository {
     String? coverPath,
     int? tagColor,
   }) {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty) {
+      throw ArgumentError.value(title, 'title', 'must not be empty');
+    }
+    _checkTotal(totalPages);
+
     final now = DateTime.now();
     final cleanAuthor = author?.trim();
-    final finished = status == BookStatus.finished;
+    var page = _clampPage(currentPage, totalPages);
+    var finalStatus = status;
+    if (status == BookStatus.reading &&
+        totalPages != null &&
+        page >= totalPages) {
+      finalStatus = BookStatus.finished;
+    }
+    final finished = finalStatus == BookStatus.finished;
+    if (finished) page = totalPages ?? page;
+    if (finalStatus == BookStatus.wantToRead) page = 0;
 
     return _db.into(_db.books).insert(
           BooksCompanion.insert(
-            title: title.trim(),
-            status: status,
+            title: cleanTitle,
+            status: finalStatus,
             addedAt: now,
             updatedAt: now,
             author: Value(
               cleanAuthor == null || cleanAuthor.isEmpty ? null : cleanAuthor,
             ),
             totalPages: Value(totalPages),
-            currentPage: Value(finished ? (totalPages ?? currentPage) : currentPage),
-            startedAt: Value(status == BookStatus.reading ? now : null),
+            currentPage: Value(page),
+            startedAt: Value(finalStatus == BookStatus.wantToRead ? null : now),
             finishedAt: Value(finished ? (finishedAt ?? now) : null),
             coverPath: Value(coverPath),
-            tagColor: Value(tagColor),
+            tagColor: Value(_cleanTag(tagColor)),
           ),
         );
   }
@@ -107,21 +181,20 @@ class BookRepository {
   /// Reaching the last page finishes the book on its own: the status becomes
   /// finished and the finish date is stamped. This needs the total page count,
   /// so a book without one is finished only by markFinished.
-  Future<void> updatePage(int bookId, int page, {DateTime? at}) {
+  ///
+  /// Returns true when this update finished the book.
+  Future<bool> updatePage(int bookId, int page, {DateTime? at}) {
     return _db.transaction(() async {
-      final book = await (_db.select(_db.books)
-            ..where((b) => b.id.equals(bookId)))
-          .getSingleOrNull();
-      if (book == null) return;
+      final book = await _find(bookId);
+      if (book == null) return false;
 
-      var next = page < 0 ? 0 : page;
       final total = book.totalPages;
-      if (total != null && next > total) next = total;
-      if (next == book.currentPage) return;
+      final next = _clampPage(page, total);
+      if (next == book.currentPage) return false;
 
       final now = at ?? DateTime.now();
       final startsNow = book.status == BookStatus.wantToRead;
-      final reachedEnd = total != null && total > 0 && next >= total;
+      final reachedEnd = total != null && next >= total;
       final finishesNow = reachedEnd && book.status != BookStatus.finished;
 
       await _db.into(_db.progressEntries).insert(
@@ -147,43 +220,20 @@ class BookRepository {
           finishedAt: Value(finishesNow ? now : book.finishedAt),
         ),
       );
-    });
-  }
-
-  /// Finishes every reading book whose page has reached its total. Safe to
-  /// run any number of times. The finish date is the last time the book was
-  /// touched, and the order of the books does not change.
-  Future<void> finishCompletedBooks() {
-    return _db.transaction(() async {
-      final books = await _db.select(_db.books).get();
-      for (final book in books) {
-        final total = book.totalPages;
-        if (book.status != BookStatus.reading) continue;
-        if (total == null || total <= 0 || book.currentPage < total) continue;
-
-        await (_db.update(_db.books)..where((b) => b.id.equals(book.id))).write(
-          BooksCompanion(
-            status: const Value(BookStatus.finished),
-            startedAt: Value(book.startedAt ?? book.updatedAt),
-            finishedAt: Value(book.finishedAt ?? book.updatedAt),
-          ),
-        );
-      }
+      return finishesNow;
     });
   }
 
   /// I finished this book: jumps to the last page when the total is known
-  /// (logging those pages), and stamps the finish date.
+  /// (logging those pages), and stamps the finish date. Does nothing for a
+  /// book that is already finished, so its finish date is kept.
   Future<void> markFinished(int bookId) {
     return _db.transaction(() async {
-      final book = await (_db.select(_db.books)
-            ..where((b) => b.id.equals(bookId)))
-          .getSingleOrNull();
-      if (book == null) return;
+      final book = await _find(bookId);
+      if (book == null || book.status == BookStatus.finished) return;
 
       final now = DateTime.now();
-      final total = book.totalPages;
-      final lastPage = total ?? book.currentPage;
+      final lastPage = book.totalPages ?? book.currentPage;
 
       if (lastPage != book.currentPage) {
         await _db.into(_db.progressEntries).insert(
@@ -207,35 +257,26 @@ class BookRepository {
     });
   }
 
-  /// Moves a book to another category from the Library. Finished works like
-  /// the finish button. Reading and want to read send the book back to page 0,
-  /// log that step back, and clear the finish date. Reading also stamps a new
-  /// start date.
+  /// Moves a book to another shelf from the Library. Finished works like the
+  /// finish button. Reading and want to read keep the page the book is on, so
+  /// nothing the reader logged is lost, and clear the finish date. Reading
+  /// stamps a start date when the book never had one.
   Future<void> moveToStatus(int bookId, BookStatus status) {
     if (status == BookStatus.finished) return markFinished(bookId);
 
     return _db.transaction(() async {
-      final book = await (_db.select(_db.books)
-            ..where((b) => b.id.equals(bookId)))
-          .getSingleOrNull();
+      final book = await _find(bookId);
       if (book == null || book.status == status) return;
 
       final now = DateTime.now();
-      if (book.currentPage != 0) {
-        await _db.into(_db.progressEntries).insert(
-              ProgressEntriesCompanion.insert(
-                bookId: bookId,
-                page: 0,
-                pagesAdded: -book.currentPage,
-                loggedAt: now,
-              ),
-            );
-      }
       await (_db.update(_db.books)..where((b) => b.id.equals(bookId))).write(
         BooksCompanion(
           status: Value(status),
-          currentPage: const Value(0),
-          startedAt: Value(status == BookStatus.reading ? now : null),
+          startedAt: Value(
+            status == BookStatus.reading
+                ? (book.startedAt ?? now)
+                : book.startedAt,
+          ),
           finishedAt: const Value(null),
           updatedAt: Value(now),
         ),
@@ -245,13 +286,30 @@ class BookRepository {
 
   /// Pages read and days read for the current week, Monday to Sunday. Only
   /// forward progress counts, so a correction backwards never adds a day.
-  Stream<WeekStats> watchThisWeek() {
-    final now = DateTime.now();
-    final start = DateTime(
-      now.year,
-      now.month,
-      now.day - (now.weekday - DateTime.monday),
+  ///
+  /// Moves on to the new week by itself at midnight between Sunday and
+  /// Monday, even when the app stays open.
+  Stream<WeekStats> watchThisWeek() async* {
+    while (true) {
+      final now = DateTime.now();
+      final start = weekStartOf(now);
+      final next = DateTime(start.year, start.month, start.day + 7);
+      // A second of slack so the next round lands safely in the new week.
+      final untilNext = next.difference(now) + const Duration(seconds: 1);
+      yield* _until(_weekStatsFrom(start), untilNext);
+    }
+  }
+
+  /// Midnight on the Monday of the week that holds day.
+  static DateTime weekStartOf(DateTime day) {
+    return DateTime(
+      day.year,
+      day.month,
+      day.day - (day.weekday - DateTime.monday),
     );
+  }
+
+  Stream<WeekStats> _weekStatsFrom(DateTime start) {
     final query = _db.select(_db.progressEntries)
       ..where((e) => e.loggedAt.isBiggerOrEqualValue(start));
     return query.watch().map((entries) {
@@ -267,6 +325,32 @@ class BookRepository {
     });
   }
 
+  /// Passes on source until after has gone by, then ends.
+  static Stream<T> _until<T>(Stream<T> source, Duration after) {
+    final controller = StreamController<T>();
+    StreamSubscription<T>? subscription;
+    Timer? timer;
+    controller.onListen = () {
+      subscription = source.listen(
+        controller.add,
+        onError: controller.addError,
+        onDone: () {
+          timer?.cancel();
+          controller.close();
+        },
+      );
+      timer = Timer(after, () {
+        subscription?.cancel();
+        controller.close();
+      });
+    };
+    controller.onCancel = () {
+      timer?.cancel();
+      return subscription?.cancel();
+    };
+    return controller.stream;
+  }
+
   /// Recent page updates for one book, newest first.
   Stream<List<ProgressEntry>> watchEntries(int bookId, {int limit = 10}) {
     final query = _db.select(_db.progressEntries)
@@ -277,6 +361,10 @@ class BookRepository {
   }
 
   /// Edits the details of a book without touching its reading progress.
+  ///
+  /// The total can not go below the page a reading or wanted book is on.
+  /// A finished book stays on its last page, so its page follows the total.
+  /// Throws ArgumentError when the title is empty or the total is not allowed.
   Future<void> updateDetails(
     int bookId, {
     required String title,
@@ -285,28 +373,64 @@ class BookRepository {
     int? tagColor,
     String? coverPath,
   }) {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty) {
+      throw ArgumentError.value(title, 'title', 'must not be empty');
+    }
+    _checkTotal(totalPages);
     final cleanAuthor = author?.trim();
-    return (_db.update(_db.books)..where((b) => b.id.equals(bookId))).write(
-      BooksCompanion(
-        title: Value(title.trim()),
-        author: Value(
-          cleanAuthor == null || cleanAuthor.isEmpty ? null : cleanAuthor,
+
+    return _db.transaction(() async {
+      final book = await _find(bookId);
+      if (book == null) return;
+
+      final finished = book.status == BookStatus.finished;
+      if (!finished && totalPages != null && totalPages < book.currentPage) {
+        throw ArgumentError.value(
+          totalPages,
+          'totalPages',
+          'is below the current page ${book.currentPage}',
+        );
+      }
+
+      await (_db.update(_db.books)..where((b) => b.id.equals(bookId))).write(
+        BooksCompanion(
+          title: Value(cleanTitle),
+          author: Value(
+            cleanAuthor == null || cleanAuthor.isEmpty ? null : cleanAuthor,
+          ),
+          totalPages: Value(totalPages),
+          currentPage: Value(
+            finished && totalPages != null ? totalPages : book.currentPage,
+          ),
+          tagColor: Value(_cleanTag(tagColor)),
+          coverPath: Value(coverPath),
+          updatedAt: Value(DateTime.now()),
         ),
-        totalPages: Value(totalPages),
-        tagColor: Value(tagColor),
-        coverPath: Value(coverPath),
-      ),
-    );
+      );
+    });
   }
 
-  /// Deletes a book and its progress entries.
-  Future<void> deleteBook(int bookId) {
-    return _db.transaction(() async {
+  /// Deletes a book, its progress entries and its cover picture.
+  Future<void> deleteBook(int bookId) async {
+    final cover = await _db.transaction(() async {
+      final book = await _find(bookId);
       await (_db.delete(_db.progressEntries)
             ..where((e) => e.bookId.equals(bookId)))
           .go();
       await (_db.delete(_db.books)..where((b) => b.id.equals(bookId))).go();
+      return book?.coverPath;
     });
+    await ImageStorage.deleteIfExists(cover);
+  }
+
+  /// The cover picture of every book. Used to tidy the covers folder.
+  Future<Set<String>> coverPaths() async {
+    final books = await _db.select(_db.books).get();
+    return {
+      for (final b in books)
+        if (b.coverPath != null && b.coverPath!.isNotEmpty) b.coverPath!,
+    };
   }
 
   /// Deletes every book and all progress, then rewrites the database file so
@@ -321,9 +445,8 @@ class BookRepository {
   }
 
   /// Serializes every book and every progress entry to a single JSON
-  /// string. Cover images are not included; a restored book keeps whatever
-  /// coverPath it had, which will not resolve to a real file on a
-  /// different device or after a reinstall. The UI is expected to say so.
+  /// string. Cover images are not included; a restored book keeps its cover
+  /// only when that picture is still on this device.
   Future<String> exportBackupJson() async {
     final books = await _db.select(_db.books).get();
     final entries = await _db.select(_db.progressEntries).get();
@@ -344,71 +467,36 @@ class BookRepository {
   /// reader before importBackupJson actually runs, so a restore is never
   /// a total surprise.
   ///
-  /// Throws BackupFormatException on the same conditions importBackupJson
-  /// would reject the file for.
+  /// Checks the whole file, so a file that passes here also passes
+  /// importBackupJson. Throws BackupFormatException otherwise.
   Future<BackupPreview> peekBackupJson(String jsonString) async {
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(jsonString);
-    } catch (_) {
-      throw BackupFormatException('That file is not valid JSON.');
-    }
-
-    if (decoded is! Map<String, dynamic>) {
-      throw BackupFormatException('That file is not a Where Was I? backup.');
-    }
-    if (decoded['app'] != 'where-was-i') {
-      throw BackupFormatException('That file is not a Where Was I? backup.');
-    }
-
-    final booksJson = decoded['books'];
-    if (booksJson is! List) {
-      throw BackupFormatException('That backup file looks incomplete.');
-    }
-
-    final exportedAtRaw = decoded['exportedAt'];
-    final exportedAt =
-        exportedAtRaw is String ? DateTime.tryParse(exportedAtRaw) : null;
-
-    return BackupPreview(bookCount: booksJson.length, exportedAt: exportedAt);
+    final parsed = _parseBackup(jsonString);
+    return BackupPreview(
+      bookCount: parsed.books.length,
+      exportedAt: parsed.exportedAt,
+    );
   }
 
   /// Reads a backup produced by exportBackupJson and replaces everything
   /// currently in the database with it. Existing books and progress are
   /// deleted first — this does not merge with what is already here.
   ///
-  /// Throws BackupFormatException if the file is not a backup this app can
-  /// read, before anything existing is touched.
+  /// The whole file is checked before anything is touched. If any part of it
+  /// is wrong, BackupFormatException is thrown and the library is left as
+  /// it was. The replacement itself runs in one transaction, so it either
+  /// happens completely or not at all.
   Future<void> importBackupJson(String jsonString) async {
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(jsonString);
-    } catch (_) {
-      throw BackupFormatException('That file is not valid JSON.');
-    }
+    final parsed = _parseBackup(jsonString);
 
-    if (decoded is! Map<String, dynamic>) {
-      throw BackupFormatException('That file is not a Where Was I? backup.');
-    }
-    if (decoded['app'] != 'where-was-i') {
-      throw BackupFormatException('That file is not a Where Was I? backup.');
-    }
-
-    final booksJson = decoded['books'];
-    final entriesJson = decoded['progressEntries'];
-    if (booksJson is! List || entriesJson is! List) {
-      throw BackupFormatException('That backup file looks incomplete.');
-    }
-
-    final List<BooksCompanion> bookRows;
-    final List<ProgressEntriesCompanion> entryRows;
-    try {
-      bookRows = [for (final b in booksJson) _bookFromJson(b as Map<String, dynamic>)];
-      entryRows = [
-        for (final e in entriesJson) _entryFromJson(e as Map<String, dynamic>),
-      ];
-    } catch (_) {
-      throw BackupFormatException('That backup file looks incomplete.');
+    // A cover picture only comes back when it is still on this device.
+    final books = <BooksCompanion>[];
+    for (final row in parsed.books) {
+      final cover = row.coverPath.value;
+      books.add(
+        await ImageStorage.exists(cover)
+            ? row
+            : row.copyWith(coverPath: const Value(null)),
+      );
     }
 
     await _db.transaction(() async {
@@ -417,13 +505,11 @@ class BookRepository {
 
       // Insert with the original ids preserved, so progressEntries.bookId
       // still points at the right book after restore.
-      for (final row in bookRows) {
-        await _db.into(_db.books).insert(row, mode: InsertMode.insertOrReplace);
+      for (final row in books) {
+        await _db.into(_db.books).insert(row);
       }
-      for (final row in entryRows) {
-        await _db
-            .into(_db.progressEntries)
-            .insert(row, mode: InsertMode.insertOrReplace);
+      for (final row in parsed.entries) {
+        await _db.into(_db.progressEntries).insert(row);
       }
     });
   }
@@ -443,25 +529,6 @@ class BookRepository {
         'tagColor': b.tagColor,
       };
 
-  BooksCompanion _bookFromJson(Map<String, dynamic> j) => BooksCompanion.insert(
-        id: Value(j['id'] as int),
-        title: j['title'] as String,
-        author: Value(j['author'] as String?),
-        totalPages: Value(j['totalPages'] as int?),
-        currentPage: Value(j['currentPage'] as int? ?? 0),
-        status: BookStatus.values.byName(j['status'] as String),
-        addedAt: DateTime.parse(j['addedAt'] as String),
-        updatedAt: DateTime.parse(j['updatedAt'] as String),
-        startedAt: Value(
-          j['startedAt'] == null ? null : DateTime.parse(j['startedAt'] as String),
-        ),
-        finishedAt: Value(
-          j['finishedAt'] == null ? null : DateTime.parse(j['finishedAt'] as String),
-        ),
-        coverPath: Value(j['coverPath'] as String?),
-        tagColor: Value(j['tagColor'] as int?),
-      );
-
   Map<String, dynamic> _entryToJson(ProgressEntry e) => {
         'id': e.id,
         'bookId': e.bookId,
@@ -470,12 +537,178 @@ class BookRepository {
         'loggedAt': e.loggedAt.toIso8601String(),
       };
 
-  ProgressEntriesCompanion _entryFromJson(Map<String, dynamic> j) =>
-      ProgressEntriesCompanion.insert(
-        id: Value(j['id'] as int),
-        bookId: j['bookId'] as int,
-        page: j['page'] as int,
-        pagesAdded: j['pagesAdded'] as int,
-        loggedAt: DateTime.parse(j['loggedAt'] as String),
+  // Reading a backup file.
+
+  static const String _notABackup = 'That file is not a Where Was I? backup.';
+  static const String _damaged =
+      'That backup file is damaged, so nothing was restored.';
+
+  _ParsedBackup _parseBackup(String jsonString) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(jsonString);
+    } catch (_) {
+      throw BackupFormatException(_notABackup);
+    }
+
+    if (decoded is! Map<String, dynamic> || decoded['app'] != 'where-was-i') {
+      throw BackupFormatException(_notABackup);
+    }
+
+    final version = decoded['schemaVersion'];
+    if (version is! int || version < 1) {
+      throw BackupFormatException(_damaged);
+    }
+    if (version > kBackupSchemaVersion) {
+      throw BackupFormatException(
+        'That backup was made by a newer version of Where Was I?. '
+        'Update the app, then restore it.',
       );
+    }
+
+    final booksJson = decoded['books'];
+    final entriesJson = decoded['progressEntries'];
+    if (booksJson is! List || entriesJson is! List) {
+      throw BackupFormatException(_damaged);
+    }
+
+    final exportedAtRaw = decoded['exportedAt'];
+    final exportedAt =
+        exportedAtRaw is String ? DateTime.tryParse(exportedAtRaw) : null;
+
+    final bookIds = <int>{};
+    final books = <BooksCompanion>[];
+    for (final raw in booksJson) {
+      final book = _bookFromJson(raw);
+      if (!bookIds.add(book.id.value)) throw BackupFormatException(_damaged);
+      books.add(book);
+    }
+
+    final entryIds = <int>{};
+    final entries = <ProgressEntriesCompanion>[];
+    for (final raw in entriesJson) {
+      final entry = _entryFromJson(raw);
+      if (!entryIds.add(entry.id.value) ||
+          !bookIds.contains(entry.bookId.value)) {
+        throw BackupFormatException(_damaged);
+      }
+      entries.add(entry);
+    }
+
+    return _ParsedBackup(books: books, entries: entries, exportedAt: exportedAt);
+  }
+
+  BooksCompanion _bookFromJson(Object? raw) {
+    if (raw is! Map<String, dynamic>) throw BackupFormatException(_damaged);
+
+    final id = raw['id'];
+    final title = raw['title'];
+    final author = raw['author'];
+    final total = raw['totalPages'];
+    final page = raw['currentPage'] ?? 0;
+    final statusName = raw['status'];
+    final cover = raw['coverPath'];
+    final tag = raw['tagColor'];
+
+    final status = BookStatus.values
+        .where((s) => s.name == statusName)
+        .firstOrNull;
+
+    final valid = id is int &&
+        id > 0 &&
+        title is String &&
+        title.trim().isNotEmpty &&
+        (author == null || author is String) &&
+        (total == null || (total is int && total >= 1 && total <= kMaxPage)) &&
+        page is int &&
+        page >= 0 &&
+        page <= kMaxPage &&
+        (total == null || page <= (total as int)) &&
+        status != null &&
+        (cover == null || cover is String) &&
+        (tag == null || (tag is int && tag >= 0 && tag < kTagColorNames.length));
+    if (!valid) throw BackupFormatException(_damaged);
+
+    final addedAt = _requiredDate(raw['addedAt']);
+    final updatedAt = _requiredDate(raw['updatedAt']);
+    final startedAt = _optionalDate(raw['startedAt']);
+    final finishedAt = _optionalDate(raw['finishedAt']);
+    final cleanAuthor = (author as String?)?.trim();
+
+    return BooksCompanion.insert(
+      id: Value(id),
+      title: title.trim(),
+      author: Value(
+        cleanAuthor == null || cleanAuthor.isEmpty ? null : cleanAuthor,
+      ),
+      totalPages: Value(total as int?),
+      currentPage: Value(page),
+      status: status,
+      addedAt: addedAt,
+      updatedAt: updatedAt,
+      startedAt: Value(startedAt),
+      finishedAt: Value(finishedAt),
+      coverPath: Value(
+        cover is String && cover.isNotEmpty ? cover : null,
+      ),
+      tagColor: Value(tag as int?),
+    );
+  }
+
+  ProgressEntriesCompanion _entryFromJson(Object? raw) {
+    if (raw is! Map<String, dynamic>) throw BackupFormatException(_damaged);
+
+    final id = raw['id'];
+    final bookId = raw['bookId'];
+    final page = raw['page'];
+    final added = raw['pagesAdded'];
+
+    final valid = id is int &&
+        id > 0 &&
+        bookId is int &&
+        page is int &&
+        page >= 0 &&
+        page <= kMaxPage &&
+        added is int &&
+        added.abs() <= kMaxPage;
+    if (!valid) throw BackupFormatException(_damaged);
+
+    return ProgressEntriesCompanion.insert(
+      id: Value(id),
+      bookId: bookId,
+      page: page,
+      pagesAdded: added,
+      loggedAt: _requiredDate(raw['loggedAt']),
+    );
+  }
+
+  DateTime _requiredDate(Object? raw) {
+    final date = raw is String ? DateTime.tryParse(raw) : null;
+    if (date == null) throw BackupFormatException(_damaged);
+    return date;
+  }
+
+  DateTime? _optionalDate(Object? raw) {
+    if (raw == null) return null;
+    return _requiredDate(raw);
+  }
+
+  // Small shared rules.
+
+  static int _clampPage(int page, int? total) {
+    final upper = total ?? kMaxPage;
+    if (page < 0) return 0;
+    return page > upper ? upper : page;
+  }
+
+  static void _checkTotal(int? total) {
+    if (total != null && (total < 1 || total > kMaxPage)) {
+      throw ArgumentError.value(total, 'totalPages', 'must be 1 to $kMaxPage');
+    }
+  }
+
+  static int? _cleanTag(int? tag) {
+    if (tag == null || tag < 0 || tag >= kTagColorNames.length) return null;
+    return tag;
+  }
 }

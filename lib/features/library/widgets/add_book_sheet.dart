@@ -17,6 +17,7 @@ import '../../../shared/widgets/segmented_choice.dart';
 import '../../onboarding/widgets/tour_overlay.dart';
 import '../models/book_extensions.dart';
 import '../state/book_repository.dart';
+import 'book_cover.dart' show decodeNear;
 
 /// Opens the sheet for adding a book, or for editing one when editing is
 /// given. Used from the Library header and from the Home long press.
@@ -61,7 +62,18 @@ class _AddBookSheetState extends State<_AddBookSheet> {
   String? _coverPath;
   bool _pickingPhoto = false;
 
+  /// The cover the book had when the sheet opened. It is only deleted once
+  /// the change is saved, so closing the sheet always keeps it.
   String? _originalCoverPath;
+
+  /// True from the first tap on the main button until the sheet closes, so a
+  /// second tap can never add the book twice.
+  bool _busy = false;
+
+  /// True once the book has been saved. A photo picked in this sheet that
+  /// was not saved is deleted when the sheet closes.
+  bool _saved = false;
+
   String? _titleError;
   String? _totalError;
   String? _currentError;
@@ -113,6 +125,10 @@ class _AddBookSheetState extends State<_AddBookSheet> {
 
   @override
   void dispose() {
+    // Closed without saving: a photo picked here belongs to nothing.
+    if (!_saved && _coverPath != _originalCoverPath) {
+      ImageStorage.deleteIfExists(_coverPath);
+    }
     _titleFocus.dispose();
     _title.dispose();
     _author.dispose();
@@ -124,12 +140,18 @@ class _AddBookSheetState extends State<_AddBookSheet> {
   Future<void> _pickPhoto() async {
     setState(() => _pickingPhoto = true);
     final path = await ImageStorage.pickAndSave(prefix: 'cover');
-    if (!mounted) return;
+    if (!mounted) {
+      // The sheet closed while the picker was open.
+      await ImageStorage.deleteIfExists(path);
+      return;
+    }
     setState(() => _pickingPhoto = false);
     if (path == null) return;
     final previous = _coverPath;
     setState(() => _coverPath = path);
-    if (previous != null && previous != path) {
+    // A photo picked earlier in this sheet is replaced and can go. The cover
+    // the book already had is kept until the change is saved.
+    if (previous != null && previous != path && previous != _originalCoverPath) {
       await ImageStorage.deleteIfExists(previous);
     }
   }
@@ -137,7 +159,31 @@ class _AddBookSheetState extends State<_AddBookSheet> {
   Future<void> _removePhoto() async {
     final previous = _coverPath;
     setState(() => _coverPath = null);
-    await ImageStorage.deleteIfExists(previous);
+    if (previous != _originalCoverPath) {
+      await ImageStorage.deleteIfExists(previous);
+    }
+  }
+
+  /// Asks before adding a book that is already in the library.
+  Future<bool> _confirmDuplicate(String title) async {
+    final answer = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Already in your library'),
+        content: Text('$title is already in your library. Add it again?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Add again'),
+          ),
+        ],
+      ),
+    );
+    return answer == true;
   }
 
   Future<void> _pickDate() async {
@@ -151,10 +197,16 @@ class _AddBookSheetState extends State<_AddBookSheet> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
+
     final title = _title.text.trim();
     final total = int.tryParse(_total.text.trim());
     final current = int.tryParse(_current.text.trim()) ?? 0;
     final editing = widget.editing;
+    // A finished book stays on its last page whatever the total, so only a
+    // book still in progress needs its page to fit.
+    final editingInProgress =
+        editing != null && editing.status != BookStatus.finished;
 
     String? titleError;
     String? totalError;
@@ -163,7 +215,9 @@ class _AddBookSheetState extends State<_AddBookSheet> {
     if (title.isEmpty) titleError = 'Add a title.';
     if (total != null && total < 1) {
       totalError = 'Total pages must be at least 1.';
-    } else if (total != null && editing != null && total < editing.currentPage) {
+    } else if (total != null &&
+        editingInProgress &&
+        total < editing.currentPage) {
       totalError = 'Your current page is ${editing.currentPage}.';
     } else if (total != null && _showsCurrent && current > total) {
       currentError = 'Past the last page.';
@@ -178,35 +232,59 @@ class _AddBookSheetState extends State<_AddBookSheet> {
       return;
     }
 
+    setState(() => _busy = true);
     final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
     final repository = BookRepository.instance;
 
-    if (editing != null) {
-      await repository.updateDetails(
-        editing.id,
-        title: title,
-        author: _author.text,
-        totalPages: total,
-        tagColor: _tag,
-        coverPath: _coverPath,
+    try {
+      if (editing == null &&
+          await repository.hasSimilarBook(title: title, author: _author.text)) {
+        if (!mounted) return;
+        if (!await _confirmDuplicate(title)) {
+          if (mounted) setState(() => _busy = false);
+          return;
+        }
+      }
+
+      if (editing != null) {
+        await repository.updateDetails(
+          editing.id,
+          title: title,
+          author: _author.text,
+          totalPages: total,
+          tagColor: _tag,
+          coverPath: _coverPath,
+        );
+      } else {
+        await repository.addBook(
+          title: title,
+          author: _author.text,
+          totalPages: total,
+          currentPage: _showsCurrent ? current : 0,
+          status: _status,
+          finishedAt: _status == BookStatus.finished ? _finishedOn : null,
+          coverPath: _coverPath,
+          tagColor: _tag,
+        );
+      }
+    } catch (error) {
+      debugPrint('AddBookSheet: could not save the book ($error)');
+      if (mounted) setState(() => _busy = false);
+      messenger?.showSnackBar(
+        const SnackBar(
+          content: Text('Could not save the book. Please try again.'),
+          behavior: SnackBarBehavior.floating,
+        ),
       );
-    } else {
-      await repository.addBook(
-        title: title,
-        author: _author.text,
-        totalPages: total,
-        currentPage: _showsCurrent ? current : 0,
-        status: _status,
-        finishedAt: _status == BookStatus.finished ? _finishedOn : null,
-        coverPath: _coverPath,
-        tagColor: _tag,
-      );
+      return;
     }
 
-    if (!mounted) return;
+    _saved = true;
     if (_coverPath != _originalCoverPath) {
       await ImageStorage.deleteIfExists(_originalCoverPath);
     }
+    if (!mounted) return;
     navigator.pop();
   }
 
@@ -337,7 +415,7 @@ class _AddBookSheetState extends State<_AddBookSheet> {
             ),
             const SizedBox(height: 16),
             FilledButton(
-              onPressed: _submit,
+              onPressed: _busy ? null : _submit,
               style: FilledButton.styleFrom(
                 minimumSize: const Size.fromHeight(52),
                 shape: const StadiumBorder(),
@@ -391,8 +469,13 @@ class _AddBookSheetState extends State<_AddBookSheet> {
                     ? Icon(Icons.add, color: colors.onSurfaceVariant)
                     : ClipRRect(
                         borderRadius: BorderRadius.circular(8),
-                        child: Image.file(
-                          File(path),
+                        child: Image(
+                          // Decode near the size shown, not the full photo.
+                          image: decodeNear(
+                            FileImage(File(path)),
+                            108 * 1.5,
+                            MediaQuery.devicePixelRatioOf(context),
+                          ),
                           fit: BoxFit.cover,
                           errorBuilder: (context, error, stackTrace) => Icon(
                             Icons.broken_image_outlined,

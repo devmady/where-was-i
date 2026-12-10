@@ -10,6 +10,7 @@ import 'features/onboarding/state/first_run_tour.dart';
 import 'features/onboarding/state/onboarding_store.dart';
 import 'features/onboarding/widgets/tour_overlay.dart';
 import 'features/profile/state/reminder_service.dart';
+import 'shared/state/storage_cleanup.dart';
 import 'shared/state/widget_sync.dart';
 
 /// Holds the current theme mode so it can be read and changed from
@@ -23,18 +24,36 @@ final ValueNotifier<ThemeMode> widgetThemeNotifier = ValueNotifier(ThemeMode.sys
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  themeModeNotifier.value = await ThemeModeStore.load();
+
+  // Each step catches its own errors, so one failing never leaves the reader
+  // stuck on the splash screen. A step that fails keeps its defaults.
+  await _step('theme', () async {
+    themeModeNotifier.value = await ThemeModeStore.load();
+  });
   themeModeNotifier.addListener(_saveThemeMode);
-  widgetThemeNotifier.value = await WidgetThemeStore.load();
+  await _step('widget theme', () async {
+    widgetThemeNotifier.value = await WidgetThemeStore.load();
+  });
   widgetThemeNotifier.addListener(_saveWidgetTheme);
-  await AppInfo.load();
-  await OnboardingStore.instance.load();
-  WidgetSync.start(
-    themeMode: themeModeNotifier,
-    widgetThemeMode: widgetThemeNotifier,
-  );
+  await _step('app info', AppInfo.load);
+  await _step('onboarding', OnboardingStore.instance.load);
+  await _step('widget sync', () async {
+    WidgetSync.start(
+      themeMode: themeModeNotifier,
+      widgetThemeMode: widgetThemeNotifier,
+    );
+  });
   unawaited(ReminderService.instance.start());
+  unawaited(StorageCleanup.removeUnusedPhotos());
   runApp(const WhereWasIApp());
+}
+
+Future<void> _step(String name, Future<void> Function() action) async {
+  try {
+    await action();
+  } catch (error) {
+    debugPrint('Startup: $name failed ($error)');
+  }
 }
 
 void _saveThemeMode() {

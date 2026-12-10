@@ -450,8 +450,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   return BookGridCard(
                     book: book,
                     onMove: (status) {
+                      // Moving keeps the page the book is on.
                       unawaited(
-                        BookRepository.instance.moveToStatus(book.id, status),
+                        BookRepository.instance
+                            .moveToStatus(book.id, status)
+                            .catchError((Object error) {
+                          debugPrint('Library: could not move a book ($error)');
+                        }),
                       );
                     },
                     onTap: () => Navigator.of(context).push<void>(

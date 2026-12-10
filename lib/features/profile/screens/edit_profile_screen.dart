@@ -26,6 +26,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   bool _pickingPhoto = false;
   String? _nameError;
 
+  /// True once Save was tapped. A second tap does nothing, and a photo picked
+  /// here that was not saved is deleted when the screen closes.
+  bool _saved = false;
+
   @override
   void initState() {
     super.initState();
@@ -38,6 +42,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   @override
   void dispose() {
+    // Closed without saving: a photo picked here belongs to nothing.
+    if (!_saved && _photoPath != _originalPhotoPath) {
+      ImageStorage.deleteIfExists(_photoPath);
+    }
     _name.dispose();
     super.dispose();
   }
@@ -45,26 +53,38 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Future<void> _pickPhoto() async {
     setState(() => _pickingPhoto = true);
     final path = await ImageStorage.pickAndSave(prefix: 'profile');
-    if (!mounted) return;
+    if (!mounted) {
+      // The screen closed while the picker was open.
+      await ImageStorage.deleteIfExists(path);
+      return;
+    }
     setState(() => _pickingPhoto = false);
     if (path == null) return;
     final previous = _photoPath;
     setState(() => _photoPath = path);
-    if (previous != null && previous != path) {
+    // A photo picked earlier on this screen is replaced and can go. The photo
+    // the profile already had is kept until the change is saved.
+    if (previous != null && previous != path && previous != _originalPhotoPath) {
       await ImageStorage.deleteIfExists(previous);
     }
   }
 
   Future<void> _removePhoto() async {
+    final previous = _photoPath;
     setState(() => _photoPath = null);
+    if (previous != _originalPhotoPath) {
+      await ImageStorage.deleteIfExists(previous);
+    }
   }
 
   void _save() {
+    if (_saved) return;
     final name = _name.text.trim();
     if (name.isEmpty) {
       setState(() => _nameError = 'Add a name to show on your profile.');
       return;
     }
+    _saved = true;
     // ProfileStore saves to this device automatically on every change.
     _store.profile.value = _store.profile.value.copyWith(
       name: name,

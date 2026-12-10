@@ -13,6 +13,20 @@ import '../../../core/theme/app_theme.dart' show AppTagColors;
 ///
 /// Tag colors are the same in light and dark mode, so the text on them is
 /// always white.
+/// The image, decoded so it fits in a square of box logical pixels. Keeps the
+/// shape of the photo. Used for covers and the profile photo, which are
+/// shown far smaller than the photos saved on the device.
+ImageProvider decodeNear(ImageProvider image, double box, double pixelRatio) {
+  if (!box.isFinite || box <= 0) return image;
+  final pixels = (box * pixelRatio).round();
+  return ResizeImage(
+    image,
+    width: pixels,
+    height: pixels,
+    policy: ResizeImagePolicy.fit,
+  );
+}
+
 class BookCover extends StatelessWidget {
   const BookCover({super.key, required this.book});
 
@@ -48,8 +62,16 @@ class BookCover extends StatelessWidget {
                   borderRadius: radius,
                   child: path == null
                       ? placeholder
-                      : Image.file(
-                          File(path),
+                      : Image(
+                          // Decode the photo near the size it is shown, not
+                          // at its full size, so a large library stays light
+                          // on memory. The box leaves room for a wide photo
+                          // cropped to the tall cover.
+                          image: decodeNear(
+                            FileImage(File(path)),
+                            width * 1.5 * 1.5,
+                            MediaQuery.devicePixelRatioOf(context),
+                          ),
                           fit: BoxFit.cover,
                           errorBuilder: (context, error, stackTrace) =>
                               placeholder,

@@ -23,7 +23,7 @@ class AppColors {
   static const lightTerracotta = Color(0xFFA3491F);
   static const lightSurfaceContainer = Color(0xFFF3F1ED);
   static const lightSurfaceContainerHigh = Color(0xFFE9E6E0);
-  static const lightOutline = Color(0xFFA39B90);
+  static const lightOutline = Color(0xFF92897C); // 3:1 on white and on surface containers (WCAG 1.4.11)
   static const lightOutlineVariant = Color(0xFFE1DBD1);
   static const lightTealContainer = Color(0xFFD9EBE4);
   static const lightOnTealContainer = Color(0xFF0A4A3A);
@@ -37,7 +37,7 @@ class AppColors {
   static const darkTerracotta = Color(0xFFE08659);
   static const darkSurfaceContainer = Color(0xFF1E2523);
   static const darkSurfaceContainerHigh = Color(0xFF2A3230);
-  static const darkOutline = Color(0xFF5B6560);
+  static const darkOutline = Color(0xFF707D76); // 3:1 on every dark surface (WCAG 1.4.11)
   static const darkOutlineVariant = Color(0xFF2F3835);
   static const darkTealContainer = Color(0xFF1D3B32);
   static const darkOnTealContainer = Color(0xFFBFEBDD);

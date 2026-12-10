@@ -358,8 +358,9 @@ class FirstRunTour {
       case TourStep.addBook:
         return OnboardingStore.instance.tourBookId == null;
       case TourStep.moveBook:
-        // Moving a book back sends it to page 0, so only a book that has not
-        // been started is safe to use.
+        // The tour asks the reader to move the book with the cover bubbles.
+        // Only a book that has not been started is used, so the step never
+        // touches real reading progress.
         return book != null &&
             book.status != BookStatus.finished &&
             book.currentPage == 0;

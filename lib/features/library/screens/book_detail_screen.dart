@@ -58,7 +58,19 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
       ),
     );
     if (confirmed != true) return;
-    await BookRepository.instance.deleteBook(book.id);
+    try {
+      await BookRepository.instance.deleteBook(book.id);
+    } catch (error) {
+      debugPrint('BookDetail: could not delete the book ($error)');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not delete the book. Please try again.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     if (!mounted) return;
     navigator.pop();
   }
@@ -403,7 +415,9 @@ class _ProgressCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Not started yet',
+              book.currentPage > 0
+                  ? 'Paused at page ${book.currentPage}'
+                  : 'Not started yet',
               style: AppFonts.serifStyle(
                 size: 24,
                 height: 1.25,
@@ -415,9 +429,19 @@ class _ProgressCard extends StatelessWidget {
               target: TourTarget.detailAction,
               bookId: book.id,
               child: FilledButton(
-                onPressed: () => showUpdatePageSheet(context, book),
+                // A book put back on the want to read shelf keeps its page,
+                // so carrying on only moves it back to reading.
+                onPressed: book.currentPage > 0
+                    ? () => BookRepository.instance
+                            .moveToStatus(book.id, BookStatus.reading)
+                            .catchError((Object error) {
+                          debugPrint('BookDetail: could not move ($error)');
+                        })
+                    : () => showUpdatePageSheet(context, book),
                 style: buttonStyle,
-                child: const Text('Start reading'),
+                child: Text(
+                  book.currentPage > 0 ? 'Carry on reading' : 'Start reading',
+                ),
               ),
             ),
           ],

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_fonts.dart';
+import '../../library/widgets/book_cover.dart' show decodeNear;
 
 /// The reader's avatar: a library stamp — their initial inside a dashed
 /// ring — or a photo from this device when one is set.
@@ -66,8 +67,12 @@ class MonogramAvatar extends StatelessWidget {
         child: path == null
             ? stamp
             : ClipOval(
-                child: Image.file(
-                  File(path),
+                child: Image(
+                  image: decodeNear(
+                    FileImage(File(path)),
+                    size * 2,
+                    MediaQuery.devicePixelRatioOf(context),
+                  ),
                   width: size,
                   height: size,
                   fit: BoxFit.cover,

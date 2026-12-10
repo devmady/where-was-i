@@ -120,16 +120,41 @@ class ReminderService with WidgetsBindingObserver {
 
   /// Uses the phone's current time zone, so a reminder at 9:00 pm stays at
   /// 9:00 pm after travelling.
+  ///
+  /// When the phone's time zone can not be read, or has a name the time zone
+  /// data does not know, a zone with the same offset from UTC as the phone
+  /// right now is used instead. Without this the reminder would silently use
+  /// UTC and ring at the wrong hour. The zone is checked again each time the
+  /// app comes to the front.
   Future<void> _refreshTimezone() async {
+    tz.Location? location;
     try {
       final info = await FlutterTimezone.getLocalTimezone();
-      final name = info.identifier;
-      if (name != tz.local.name) {
-        tz.setLocalLocation(tz.getLocation(name));
-      }
+      location = tz.getLocation(info.identifier);
     } catch (error) {
       debugPrint('ReminderService: could not read the time zone ($error)');
     }
+    location ??= _zoneMatchingThisPhone();
+    if (location != null && location.name != tz.local.name) {
+      tz.setLocalLocation(location);
+    }
+  }
+
+  /// A time zone whose offset from UTC is the phone's offset right now,
+  /// preferring one that also has the same short name, such as CET.
+  static tz.Location? _zoneMatchingThisPhone() {
+    final now = DateTime.now();
+    final offset = now.timeZoneOffset;
+    final name = now.timeZoneName;
+    final millis = now.millisecondsSinceEpoch;
+    tz.Location? sameOffset;
+    for (final location in tz.timeZoneDatabase.locations.values) {
+      final zone = location.timeZone(millis);
+      if (zone.offset != offset) continue;
+      if (zone.abbreviation == name) return location;
+      sameOffset ??= location;
+    }
+    return sameOffset;
   }
 
   void _onBooks(List<Book> books) {

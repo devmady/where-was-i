@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/database/app_database.dart' show Book;
-import '../../../core/database/tables.dart' show BookStatus;
 import '../../../core/theme/app_fonts.dart';
 import '../state/book_repository.dart';
 
@@ -42,8 +41,22 @@ Future<bool> confirmAndMarkFinished(BuildContext context, Book book) async {
     ),
   );
   if (confirmed != true) return false;
-  await BookRepository.instance.markFinished(book.id);
-  return true;
+  try {
+    await BookRepository.instance.markFinished(book.id);
+    return true;
+  } catch (error) {
+    debugPrint('UpdatePageSheet: could not finish the book ($error)');
+    if (context.mounted) {
+      _showMessage(context, 'Could not save that. Please try again.');
+    }
+    return false;
+  }
+}
+
+void _showMessage(BuildContext context, String text) {
+  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+    SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
+  );
 }
 
 class _UpdatePageSheet extends StatefulWidget {
@@ -60,12 +73,19 @@ class _UpdatePageSheetState extends State<_UpdatePageSheet> {
   late final TextEditingController _controller;
   late int _page;
 
-  int get _max => widget.book.totalPages ?? 99999;
+  /// True while the field is empty. Save is off until a page is typed.
+  bool _empty = false;
+
+  /// True from the first tap on Save or finish until the sheet closes, so a
+  /// second tap can never save twice or close another screen.
+  bool _busy = false;
+
+  int get _max => widget.book.totalPages ?? kMaxPage;
 
   @override
   void initState() {
     super.initState();
-    _page = widget.book.currentPage;
+    _page = widget.book.currentPage.clamp(0, _max).toInt();
     _controller = TextEditingController(text: '$_page');
   }
 
@@ -75,55 +95,77 @@ class _UpdatePageSheetState extends State<_UpdatePageSheet> {
     super.dispose();
   }
 
-  void _setPage(int value) {
-    final next = value.clamp(0, _max).toInt();
-    setState(() => _page = next);
+  void _showInField(int value) {
     _controller.value = TextEditingValue(
-      text: '$next',
-      selection: TextSelection.collapsed(offset: '$next'.length),
+      text: '$value',
+      selection: TextSelection.collapsed(offset: '$value'.length),
     );
   }
 
+  void _setPage(int value) {
+    final next = value.clamp(0, _max).toInt();
+    setState(() {
+      _page = next;
+      _empty = false;
+    });
+    _showInField(next);
+  }
+
+  /// Keeps the field and the page that will be saved the same. A number past
+  /// the last page is replaced by the last page as it is typed.
+  void _onTyped(String text) {
+    final parsed = int.tryParse(text);
+    if (parsed == null) {
+      setState(() => _empty = true);
+      return;
+    }
+    final clamped = parsed.clamp(0, _max).toInt();
+    if (clamped != parsed) _showInField(clamped);
+    setState(() {
+      _page = clamped;
+      _empty = false;
+    });
+  }
+
   Future<void> _save() async {
+    if (_busy || _empty) return;
+    setState(() => _busy = true);
+
     final navigator = Navigator.of(context);
     final host = widget.hostContext;
     final book = widget.book;
-    final total = book.totalPages;
-    final reachedEnd =
-        total != null && _page >= total && book.status != BookStatus.finished;
 
-    await BookRepository.instance.updatePage(book.id, _page);
+    final bool finished;
+    try {
+      finished = await BookRepository.instance.updatePage(book.id, _page);
+    } catch (error) {
+      debugPrint('UpdatePageSheet: could not save the page ($error)');
+      if (!mounted) return;
+      setState(() => _busy = false);
+      _showMessage(context, 'Could not save that page. Please try again.');
+      return;
+    }
     if (!mounted) return;
     navigator.pop();
 
-    if (reachedEnd && host.mounted) {
-      final finish = await showDialog<bool>(
-        context: host,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('You reached the last page'),
-          content: Text('Mark ${book.title} as finished?'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Not yet'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Mark as finished'),
-            ),
-          ],
-        ),
-      );
-      if (finish == true) {
-        await BookRepository.instance.markFinished(book.id);
-      }
+    // Saving the last page finishes the book by itself. Say so, so the book
+    // moving to Finished is never a surprise.
+    if (finished && host.mounted) {
+      _showMessage(host, 'Last page. ${book.title} moved to Finished.');
     }
   }
 
   Future<void> _finish() async {
+    if (_busy) return;
+    setState(() => _busy = true);
     final navigator = Navigator.of(context);
     final done = await confirmAndMarkFinished(context, widget.book);
-    if (done && mounted) navigator.pop();
+    if (!mounted) return;
+    if (done) {
+      navigator.pop();
+    } else {
+      setState(() => _busy = false);
+    }
   }
 
   @override
@@ -135,7 +177,9 @@ class _UpdatePageSheetState extends State<_UpdatePageSheet> {
     final delta = _page - book.currentPage;
 
     final String deltaText;
-    if (delta == 0) {
+    if (_empty) {
+      deltaText = 'Type the page you are on';
+    } else if (delta == 0) {
       deltaText = 'Same page as your last update';
     } else if (delta > 0) {
       deltaText =
@@ -220,12 +264,8 @@ class _UpdatePageSheetState extends State<_UpdatePageSheet> {
                           ),
                         ),
                       ),
-                      onChanged: (text) {
-                        final parsed = int.tryParse(text);
-                        if (parsed != null) {
-                          setState(() => _page = parsed.clamp(0, _max).toInt());
-                        }
-                      },
+                      onChanged: _onTyped,
+                      onSubmitted: (_) => _save(),
                     ),
                   ),
                 ),
@@ -269,12 +309,14 @@ class _UpdatePageSheetState extends State<_UpdatePageSheet> {
               textAlign: TextAlign.center,
               style: textTheme.bodyMedium?.copyWith(
                 fontWeight: FontWeight.w500,
-                color: delta > 0 ? colors.secondary : colors.onSurfaceVariant,
+                color: delta > 0 && !_empty
+                    ? colors.secondary
+                    : colors.onSurfaceVariant,
               ),
             ),
             const SizedBox(height: 20),
             FilledButton(
-              onPressed: delta == 0 ? null : _save,
+              onPressed: (delta == 0 || _empty || _busy) ? null : _save,
               style: FilledButton.styleFrom(
                 minimumSize: const Size.fromHeight(52),
                 shape: const StadiumBorder(),
@@ -287,7 +329,7 @@ class _UpdatePageSheetState extends State<_UpdatePageSheet> {
             ),
             const SizedBox(height: 4),
             TextButton.icon(
-              onPressed: _finish,
+              onPressed: _busy ? null : _finish,
               icon: const Icon(Icons.check, size: 18),
               label: const Text('I finished this book'),
               style: TextButton.styleFrom(

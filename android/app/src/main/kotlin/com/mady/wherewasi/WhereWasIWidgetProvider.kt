@@ -22,6 +22,8 @@ import android.os.Bundle
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.util.DisplayMetrics
+import android.util.Log
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -32,6 +34,7 @@ import org.json.JSONArray
 import java.io.File
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * The colors used when the app is set to light or dark. They mirror the app
@@ -166,10 +169,16 @@ class WhereWasIWidgetProvider : HomeWidgetProvider() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        when (intent.action) {
-            ACTION_PREVIOUS -> stepAndRefresh(context, -1)
-            ACTION_NEXT -> stepAndRefresh(context, 1)
-            else -> super.onReceive(context, intent)
+        // Nothing the widget does may crash the app, which would show the
+        // reader an "app keeps stopping" message while it is not even open.
+        try {
+            when (intent.action) {
+                ACTION_PREVIOUS -> stepAndRefresh(context, -1)
+                ACTION_NEXT -> stepAndRefresh(context, 1)
+                else -> super.onReceive(context, intent)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not handle a widget event", e)
         }
     }
 
@@ -240,12 +249,36 @@ class WhereWasIWidgetProvider : HomeWidgetProvider() {
         }
     }
 
+    /**
+     * Draws one widget. A failure while drawing, such as a cover picture that
+     * can not be read, draws the widget again without the picture. If even
+     * that fails the widget keeps what it showed before. Nothing here throws.
+     */
     private fun render(
         context: Context,
         manager: AppWidgetManager,
         widgetId: Int,
         prefs: SharedPreferences,
     ) {
+        try {
+            manager.updateAppWidget(widgetId, buildViews(context, manager, widgetId, prefs, true))
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not draw the widget with its cover", e)
+            try {
+                manager.updateAppWidget(widgetId, buildViews(context, manager, widgetId, prefs, false))
+            } catch (e2: Exception) {
+                Log.w(TAG, "Could not draw the widget", e2)
+            }
+        }
+    }
+
+    private fun buildViews(
+        context: Context,
+        manager: AppWidgetManager,
+        widgetId: Int,
+        prefs: SharedPreferences,
+        withCover: Boolean,
+    ): RemoteViews {
         val (widthDp, heightDp) = widgetSizeDp(manager, widgetId)
         val size = pickSize(widthDp, heightDp)
         val layout = when (size) {
@@ -259,7 +292,7 @@ class WhereWasIWidgetProvider : HomeWidgetProvider() {
         val index = currentIndex(prefs, books)
         val book = if (index >= 0) books[index] else null
 
-        val coverBox = if (book != null) coverBoxFor(size, widthDp, heightDp) else null
+        val coverBox = if (book != null && withCover) coverBoxFor(size, widthDp, heightDp) else null
         bindCover(context, views, book, coverBox)
         bindText(views, book, size, index, books.size, heightDp, widthDp, coverBox)
 
@@ -276,7 +309,7 @@ class WhereWasIWidgetProvider : HomeWidgetProvider() {
         applyColors(views, forcedPalette(prefs), size)
 
         bindClicks(context, views, book)
-        manager.updateAppWidget(widgetId, views)
+        return views
     }
 
     /**
@@ -501,12 +534,20 @@ class WhereWasIWidgetProvider : HomeWidgetProvider() {
             return
         }
 
-        val density = context.resources.displayMetrics.density
+        // The picture travels to the launcher inside the widget update, which
+        // has a size limit. A big widget on a sharp screen would pass it, so
+        // the picture is drawn with fewer pixels and marked with a matching
+        // density. It then shows at the same size, only a little softer.
+        val screenDensity = context.resources.displayMetrics.density
+        val fullPixels = coverBox.first * coverBox.second * screenDensity * screenDensity
+        val shrink = if (fullPixels > MAX_COVER_PIXELS) sqrt(MAX_COVER_PIXELS / fullPixels) else 1f
+        val density = screenDensity * shrink
         val widthPx = max(1, (coverBox.first * density).roundToInt())
         val heightPx = max(1, (coverBox.second * density).roundToInt())
 
         val bitmap = loadCover(book.cover, widthPx, heightPx, density)
             ?: placeholderCover(book.title, widthPx, heightPx, density)
+        bitmap.density = max(1, (DisplayMetrics.DENSITY_DEFAULT * density).roundToInt())
 
         views.setImageViewBitmap(R.id.ww_cover_image, bitmap)
         views.setViewVisibility(R.id.ww_cover_image, View.VISIBLE)
@@ -581,6 +622,18 @@ class WhereWasIWidgetProvider : HomeWidgetProvider() {
      */
     private fun loadCover(path: String, widthPx: Int, heightPx: Int, density: Float): Bitmap? {
         if (path.isBlank()) return null
+        return try {
+            decodeCover(path, widthPx, heightPx, density)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not read a cover picture", e)
+            null
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "Cover picture too large", e)
+            null
+        }
+    }
+
+    private fun decodeCover(path: String, widthPx: Int, heightPx: Int, density: Float): Bitmap? {
         val file = File(path)
         if (!file.exists()) return null
 
@@ -661,6 +714,12 @@ class WhereWasIWidgetProvider : HomeWidgetProvider() {
     }
 
     private companion object {
+        const val TAG = "WhereWasIWidget"
+
+        // The most pixels a cover picture may have, about 800 KB in memory.
+        // Keeps every widget update well inside the system's size limit.
+        const val MAX_COVER_PIXELS = 200_000f
+
         const val ACTION_PREVIOUS = "com.mady.wherewasi.widget.PREVIOUS"
         const val ACTION_NEXT = "com.mady.wherewasi.widget.NEXT"
 

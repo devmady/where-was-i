@@ -1,24 +1,23 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../../../core/theme/app_fonts.dart';
 import '../../../shared/state/data_eraser.dart';
-import '../../../shared/widgets/coming_soon.dart';
+import '../../../shared/state/storage_cleanup.dart';
 import '../../library/state/book_repository.dart';
 import '../state/profile_store.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/sub_screen_scaffold.dart';
 
-/// Back up, restore, export, and erase.
+/// Back up, restore and erase.
 ///
-/// Backup and restore are wired to the real database (see
-/// BookRepository.exportBackupJson / importBackupJson). CSV export is
-/// still a separate, later item. On a successful backup, sets
-/// ProfileStore.lastBackup.
+/// A backup is one JSON file with every book and all reading progress (see
+/// BookRepository.exportBackupJson). It is saved wherever the reader picks
+/// on this phone, through the system's own save screen, and never sent
+/// anywhere. ProfileStore.lastBackup is set only once the file was saved.
 ///
 /// Cover images are not part of the backup file. A restore brings back
 /// every book and all reading progress, but not the cover pictures
@@ -31,7 +30,17 @@ class BackupScreen extends StatefulWidget {
 }
 
 class _BackupScreenState extends State<BackupScreen> {
+  /// Backups are a few hundred kilobytes even for a big library. Anything
+  /// far larger is not a backup, and is not read into memory.
+  static const int _maxBackupBytes = 20 * 1024 * 1024;
+
   bool _working = false;
+
+  void _say(ScaffoldMessengerState messenger, String text) {
+    messenger.showSnackBar(
+      SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
+    );
+  }
 
   Future<void> _createBackup() async {
     if (_working) return;
@@ -40,31 +49,28 @@ class _BackupScreenState extends State<BackupScreen> {
 
     try {
       final json = await BookRepository.instance.exportBackupJson();
+      final now = DateTime.now();
+      String two(int n) => n.toString().padLeft(2, '0');
+      final name = 'where-was-i-backup-${now.year}-${two(now.month)}-'
+          '${two(now.day)}-${two(now.hour)}${two(now.minute)}.json';
 
-      final directory = await getTemporaryDirectory();
-      if (!await directory.exists()) {
-        await directory.create(recursive: true);
-      }
-      final stamp = DateTime.now().toIso8601String().replaceAll(':', '-');
-      final file = File('${directory.path}/where-was-i-backup-$stamp.json');
-      await file.writeAsString(json);
-
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path)],
-          text: 'Where Was I? backup',
-        ),
+      // The system save screen lets the reader choose a folder on this phone.
+      // Null means they backed out, so nothing was saved.
+      final saved = await FilePicker.saveFile(
+        dialogTitle: 'Save your backup',
+        fileName: name,
+        bytes: utf8.encode(json),
+        mimeType: 'application/json',
       );
+      if (saved == null) return;
 
       ProfileStore.instance.lastBackup.value = DateTime.now();
-    } catch (error) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Could not create a backup: $error'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      _say(messenger, 'Backup saved.');
+    } catch (error) {
+      debugPrint('BackupScreen: could not create a backup ($error)');
+      if (!mounted) return;
+      _say(messenger, 'Could not save the backup. Please try again.');
     } finally {
       if (mounted) setState(() => _working = false);
     }
@@ -77,50 +83,43 @@ class _BackupScreenState extends State<BackupScreen> {
     setState(() => _working = true);
 
     try {
-      final files = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['json'],
-      );
+      // Any file can be picked. Many apps save a backup without marking it as
+      // JSON, and a filter would grey it out. The file is checked below.
+      final files = await FilePicker.pickFiles(type: FileType.any);
       final path = files.isEmpty ? null : files.first.path;
-      if (path == null) {
-        setState(() => _working = false);
-        return;
-      }
+      if (path == null) return;
 
-      final json = await File(path).readAsString();
+      final file = File(path);
+      if (await file.length() > _maxBackupBytes) {
+        throw BackupFormatException('That file is not a Where Was I? backup.');
+      }
+      final String json;
+      try {
+        json = await file.readAsString();
+      } on FileSystemException {
+        throw BackupFormatException('That file is not a Where Was I? backup.');
+      }
       final preview = await BookRepository.instance.peekBackupJson(json);
 
       if (!mounted) return;
       final proceed = await _confirmRestore(context, preview);
-      if (proceed != true) {
-        setState(() => _working = false);
-        return;
-      }
+      if (proceed != true) return;
 
       await BookRepository.instance.importBackupJson(json);
+      // Covers of the books that were replaced are no longer needed.
+      await StorageCleanup.removeUnusedPhotos();
 
       if (!mounted) return;
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Backup restored.'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      _say(messenger, 'Backup restored.');
     } on BackupFormatException catch (error) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(error.message),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      _say(messenger, error.message);
     } catch (error) {
+      debugPrint('BackupScreen: could not restore ($error)');
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Could not restore that backup: $error'),
-          behavior: SnackBarBehavior.floating,
-        ),
+      _say(
+        messenger,
+        'Could not restore that backup. Your library was not changed.',
       );
     } finally {
       if (mounted) setState(() => _working = false);
@@ -172,7 +171,7 @@ class _BackupScreenState extends State<BackupScreen> {
             SettingsRow(
               icon: Icons.download_outlined,
               title: 'Create a backup',
-              subtitle: 'Your books and progress, in one file',
+              subtitle: 'Saves your books and progress as a file on this phone',
               onTap: _working ? null : _createBackup,
             ),
             SettingsRow(
@@ -180,15 +179,6 @@ class _BackupScreenState extends State<BackupScreen> {
               title: 'Restore from a backup',
               subtitle: 'Replaces what is in the app right now',
               onTap: _working ? null : _restoreBackup,
-            ),
-            SettingsRow(
-              icon: Icons.description_outlined,
-              title: 'Export reading list',
-              subtitle: 'Titles, authors and dates, as CSV',
-              onTap: () => showComingSoon(
-                context,
-                'CSV export is coming in a later update.',
-              ),
             ),
           ],
         ),
@@ -204,7 +194,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 subtitle: 'Deletes everything the app has saved',
                 destructive: true,
                 trailing: SettingsTrailing.none,
-                onTap: () => _confirmErase(context),
+                onTap: _working ? null : () => _confirmErase(context),
               ),
             ],
           ),
@@ -237,13 +227,9 @@ class _BackupScreenState extends State<BackupScreen> {
     try {
       leftovers = await DataEraser.eraseEverything();
     } catch (error) {
+      debugPrint('BackupScreen: could not erase ($error)');
       if (mounted) setState(() => _working = false);
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Could not erase your data: $error'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      _say(messenger, 'Could not erase everything. Please try again.');
       return;
     }
 
@@ -530,7 +516,9 @@ class _BackupStatus extends StatelessWidget {
               Text(
                 'Your library lives only on this device. The app never backs it '
                 'up by itself, so a backup happens only when you make one. '
-                'Backup files do not include cover images.',
+                'Keep the backup file somewhere safe, such as your computer, '
+                'before you change phones. Backup files do not include cover '
+                'images.',
                 style: textTheme.bodyLarge?.copyWith(
                   fontSize: 15,
                   height: 1.45,

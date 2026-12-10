@@ -33,12 +33,16 @@ class ImageStorage {
     }
   }
 
+  static Future<Directory> _coversDir() async {
+    final directory = await getApplicationSupportDirectory();
+    return Directory(p.join(directory.path, 'covers'));
+  }
+
   static Future<String> _saveCopy(
     XFile file, {
     required String prefix,
   }) async {
-    final directory = await getApplicationSupportDirectory();
-    final coversDir = Directory(p.join(directory.path, 'covers'));
+    final coversDir = await _coversDir();
     if (!await coversDir.exists()) {
       await coversDir.create(recursive: true);
     }
@@ -55,15 +59,14 @@ class ImageStorage {
   /// Deletes the whole covers folder, which holds every cover picture and the
   /// profile photo. Used by Erase all data.
   static Future<void> deleteAll() async {
-    final directory = await getApplicationSupportDirectory();
-    final coversDir = Directory(p.join(directory.path, 'covers'));
+    final coversDir = await _coversDir();
     if (await coversDir.exists()) {
       await coversDir.delete(recursive: true);
     }
   }
 
   /// Deletes a saved photo, if it exists. Safe to call with an old path that
-  /// is about to be replaced.
+  /// is about to be replaced, and never throws.
   static Future<void> deleteIfExists(String? path) async {
     if (path == null) return;
     try {
@@ -71,6 +74,34 @@ class ImageStorage {
       if (await file.exists()) await file.delete();
     } catch (error) {
       debugPrint('ImageStorage: could not delete a photo ($error)');
+    }
+  }
+
+  /// Whether a saved photo is still on this device. False for a null path.
+  static Future<bool> exists(String? path) async {
+    if (path == null || path.isEmpty) return false;
+    try {
+      return await File(path).exists();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Deletes every photo in the covers folder that is not in keep. Removes
+  /// pictures left behind by a deleted book, a restore, or a photo that was
+  /// picked and then not saved. Never throws.
+  static Future<void> deleteAllExcept(Set<String> keep) async {
+    try {
+      final coversDir = await _coversDir();
+      if (!await coversDir.exists()) return;
+      final wanted = {for (final path in keep) p.normalize(path)};
+      await for (final item in coversDir.list()) {
+        if (item is! File) continue;
+        if (wanted.contains(p.normalize(item.path))) continue;
+        await deleteIfExists(item.path);
+      }
+    } catch (error) {
+      debugPrint('ImageStorage: could not tidy the covers folder ($error)');
     }
   }
 }
