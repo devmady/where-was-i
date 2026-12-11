@@ -82,8 +82,13 @@ class RemindersScreen extends StatelessWidget {
     const base = 'Your reminders stay on this device. Nothing is sent anywhere.';
     if (defaultTargetPlatform == TargetPlatform.android) {
       return '$base\n\nNot getting your reminder? Some phones pause apps in '
-          'the background. In your phone settings, allow $kAppName to start '
-          'automatically and run in the background.';
+          'the background to save battery. In your phone settings, for '
+          '$kAppName:\n'
+          '• Turn on Autostart, or Allow background activity.\n'
+          '• Set Battery saver, or Battery usage, to No restrictions.\n\n'
+          'This is safe to allow. $kAppName is a small app that works only '
+          'on your phone. It does not use the internet, so it will not drain '
+          'your battery or share anything about you.';
     }
     return base;
   }

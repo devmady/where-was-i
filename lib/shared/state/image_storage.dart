@@ -95,9 +95,13 @@ class ImageStorage {
 
   /// Deletes a saved photo, if it exists. Safe to call with an old path that
   /// is about to be replaced, and never throws.
+  /// Only files inside the covers folder are ever deleted, so a path from
+  /// anywhere else, such as one read from an edited backup file, can never
+  /// remove the library or any other file of the app.
   static Future<void> deleteIfExists(String? path) async {
     if (path == null) return;
     try {
+      if (!await isSavedPhoto(path)) return;
       final file = File(path);
       if (await file.exists()) await file.delete();
     } catch (error) {
@@ -105,11 +109,24 @@ class ImageStorage {
     }
   }
 
-  /// Whether a saved photo is still on this device. False for a null path.
+  /// Whether a saved photo is still on this device. False for a null path
+  /// and for any file outside the covers folder.
   static Future<bool> exists(String? path) async {
     if (path == null || path.isEmpty) return false;
     try {
+      if (!await isSavedPhoto(path)) return false;
       return await File(path).exists();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Whether path points inside the covers folder, where every cover and the
+  /// profile photo are saved. Never throws.
+  static Future<bool> isSavedPhoto(String path) async {
+    try {
+      final coversDir = await _coversDir();
+      return p.isWithin(p.normalize(coversDir.path), p.normalize(path));
     } catch (_) {
       return false;
     }

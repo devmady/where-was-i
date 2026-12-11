@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wherewasi/core/database/app_database.dart';
@@ -89,12 +90,27 @@ void main() {
       BookRepository.instance = BookRepository(db);
     });
 
-    tearDown(() => db.close());
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        null,
+      );
+      return db.close();
+    });
 
     Future<String> fakePhoto(WidgetTester tester) async {
       return (await tester.runAsync(() async {
         temp = await Directory.systemTemp.createTemp('wwi_recovery');
-        final file = File('${temp.path}/cover-recovered.jpg');
+        // The app support folder is the temporary folder, so the photo sits
+        // in the covers folder like a real saved photo.
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (call) async => temp.path,
+        );
+        final file = File('${temp.path}/covers/cover-recovered.jpg');
+        await file.create(recursive: true);
         await file.writeAsBytes(const [0, 1, 2, 3]);
         return file.path;
       }))!;
