@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../shared/state/image_storage.dart';
+import '../../../shared/state/photo_recovery.dart';
 import '../models/user_profile.dart';
 import '../state/profile_store.dart';
 import '../widgets/goal_stepper.dart';
@@ -10,7 +11,11 @@ import '../widgets/sub_screen_scaffold.dart';
 /// Edit the local profile: name, optional photo, yearly reading goal.
 /// Everything is saved on this device only.
 class EditProfileScreen extends StatefulWidget {
-  const EditProfileScreen({super.key});
+  const EditProfileScreen({super.key, this.recovered});
+
+  /// Fills the screen in again after Android closed the app while the photo
+  /// picker was open, see PhotoRecovery.
+  final RecoveredPick? recovered;
 
   @override
   State<EditProfileScreen> createState() => _EditProfileScreenState();
@@ -38,6 +43,17 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _goal = profile.yearlyGoal;
     _photoPath = profile.photoPath;
     _originalPhotoPath = profile.photoPath;
+
+    final recovered = widget.recovered;
+    if (recovered != null) {
+      final draft = recovered.draft;
+      if (draft.name.trim().isNotEmpty) _name.text = draft.name;
+      final goal = draft.goal;
+      if (goal != null) {
+        _goal = goal.clamp(UserProfile.minGoal, UserProfile.maxGoal).toInt();
+      }
+      _photoPath = recovered.photoPath ?? draft.photoPath ?? _photoPath;
+    }
   }
 
   @override
@@ -52,7 +68,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   Future<void> _pickPhoto() async {
     setState(() => _pickingPhoto = true);
-    final path = await ImageStorage.pickAndSave(prefix: 'profile');
+    final path = await ImageStorage.pickAndSave(
+      prefix: 'profile',
+      draft: PickDraft(
+        kind: PickKind.profile,
+        savedAt: DateTime.now(),
+        name: _name.text,
+        goal: _goal,
+        photoPath: _photoPath,
+      ),
+    );
     if (!mounted) {
       // The screen closed while the picker was open.
       await ImageStorage.deleteIfExists(path);

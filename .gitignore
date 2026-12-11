@@ -46,3 +46,6 @@ app.*.map.json
 
 .vscode/
 build/
+
+# Private project notes (handoff and permanent context), never in the public repo
+WWI-*.md

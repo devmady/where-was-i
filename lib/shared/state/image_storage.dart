@@ -5,6 +5,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'photo_recovery.dart';
+
 /// Copies a picked photo into the app's own storage, so it survives even if
 /// the original is moved or deleted, and returns the saved path.
 ///
@@ -17,7 +19,15 @@ class ImageStorage {
 
   /// Opens the system photo picker and saves the chosen image on this
   /// device. Returns null if the reader cancels or picking fails.
-  static Future<String?> pickAndSave({required String prefix}) async {
+  ///
+  /// draft is what the reader typed on the screen asking for the photo. It
+  /// is kept while the picker is open, so if Android closes the app in the
+  /// meantime, PhotoRecovery can open that screen again with the photo.
+  static Future<String?> pickAndSave({
+    required String prefix,
+    PickDraft? draft,
+  }) async {
+    if (draft != null) await PhotoRecovery.saveDraft(draft);
     try {
       final picked = await _picker.pickImage(
         source: ImageSource.gallery,
@@ -29,6 +39,24 @@ class ImageStorage {
       return await _saveCopy(picked, prefix: prefix);
     } catch (error) {
       debugPrint('ImageStorage: could not pick an image ($error)');
+      return null;
+    } finally {
+      // The picker came back, so this screen is still here. Reaching this
+      // line is exactly what does not happen when Android closes the app.
+      if (draft != null) await PhotoRecovery.clearDraft();
+    }
+  }
+
+  /// Saves a photo the picker handed over after the app was restarted.
+  /// Returns null when it can not be saved. Never throws.
+  static Future<String?> saveRecovered(
+    XFile file, {
+    required String prefix,
+  }) async {
+    try {
+      return await _saveCopy(file, prefix: prefix);
+    } catch (error) {
+      debugPrint('ImageStorage: could not save a recovered photo ($error)');
       return null;
     }
   }

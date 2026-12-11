@@ -11,6 +11,7 @@ import '../../../core/date_labels.dart';
 import '../../../core/theme/app_fonts.dart';
 import '../../../core/theme/app_theme.dart' show AppTagColors;
 import '../../../shared/state/image_storage.dart';
+import '../../../shared/state/photo_recovery.dart';
 import '../../../shared/widgets/dashed_border.dart';
 import '../../../shared/widgets/field_decoration.dart';
 import '../../../shared/widgets/segmented_choice.dart';
@@ -21,7 +22,14 @@ import 'book_cover.dart' show decodeNear;
 
 /// Opens the sheet for adding a book, or for editing one when editing is
 /// given. Used from the Library header and from the Home long press.
-Future<void> showAddBookSheet(BuildContext context, {Book? editing}) {
+///
+/// recovered fills the sheet in again after Android closed the app while
+/// the photo picker was open, see PhotoRecovery.
+Future<void> showAddBookSheet(
+  BuildContext context, {
+  Book? editing,
+  RecoveredPick? recovered,
+}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -29,14 +37,16 @@ Future<void> showAddBookSheet(BuildContext context, {Book? editing}) {
     showDragHandle: true,
     backgroundColor: Theme.of(context).colorScheme.surface,
     constraints: const BoxConstraints(maxWidth: 560),
-    builder: (sheetContext) => _AddBookSheet(editing: editing),
+    builder: (sheetContext) =>
+        _AddBookSheet(editing: editing, recovered: recovered),
   );
 }
 
 class _AddBookSheet extends StatefulWidget {
-  const _AddBookSheet({this.editing});
+  const _AddBookSheet({this.editing, this.recovered});
 
   final Book? editing;
+  final RecoveredPick? recovered;
 
   @override
   State<_AddBookSheet> createState() => _AddBookSheetState();
@@ -98,7 +108,55 @@ class _AddBookSheetState extends State<_AddBookSheet> {
         : Random().nextInt(AppTagColors.all.length);
     _coverPath = book?.coverPath;
     _originalCoverPath = book?.coverPath;
-    if (!_editing) _openKeyboardLater();
+
+    final recovered = widget.recovered;
+    if (recovered != null) {
+      _restore(recovered);
+    } else if (!_editing) {
+      _openKeyboardLater();
+    }
+  }
+
+  /// Puts back what the reader had typed before Android closed the app
+  /// during a photo pick, with the photo they picked when it came back.
+  void _restore(RecoveredPick recovered) {
+    final draft = recovered.draft;
+    _title.text = draft.title;
+    _author.text = draft.author;
+    _total.text = draft.totalPages;
+    _current.text = draft.currentPage;
+    if (!_editing) {
+      _status = BookStatus.values
+              .where((s) => s.name == draft.status)
+              .firstOrNull ??
+          _status;
+      _finishedOn = draft.finishedOn ?? _finishedOn;
+    }
+    final tag = draft.tag;
+    _tag = tag != null && tag >= 0 && tag < AppTagColors.all.length
+        ? tag
+        : null;
+    _coverPath = recovered.photoPath ?? draft.photoPath ?? _originalCoverPath;
+    // Show the cover section, so the photo is the first thing seen.
+    _expanded = true;
+  }
+
+  /// What is typed right now, kept while the photo picker is open.
+  PickDraft _draft() {
+    final editing = widget.editing;
+    return PickDraft(
+      kind: editing == null ? PickKind.newBook : PickKind.editBook,
+      savedAt: DateTime.now(),
+      bookId: editing?.id,
+      title: _title.text,
+      author: _author.text,
+      totalPages: _total.text,
+      currentPage: _current.text,
+      status: _status.name,
+      tag: _tag,
+      finishedOn: _finishedOn,
+      photoPath: _coverPath,
+    );
   }
 
   /// Brings up the keyboard on the title field a moment after the sheet has
@@ -139,7 +197,10 @@ class _AddBookSheetState extends State<_AddBookSheet> {
 
   Future<void> _pickPhoto() async {
     setState(() => _pickingPhoto = true);
-    final path = await ImageStorage.pickAndSave(prefix: 'cover');
+    final path = await ImageStorage.pickAndSave(
+      prefix: 'cover',
+      draft: _draft(),
+    );
     if (!mounted) {
       // The sheet closed while the picker was open.
       await ImageStorage.deleteIfExists(path);

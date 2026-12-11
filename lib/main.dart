@@ -10,6 +10,7 @@ import 'features/onboarding/state/first_run_tour.dart';
 import 'features/onboarding/state/onboarding_store.dart';
 import 'features/onboarding/widgets/tour_overlay.dart';
 import 'features/profile/state/reminder_service.dart';
+import 'shared/state/photo_recovery.dart';
 import 'shared/state/storage_cleanup.dart';
 import 'shared/state/widget_sync.dart';
 
@@ -44,6 +45,9 @@ void main() async {
     );
   });
   unawaited(ReminderService.instance.start());
+  // Collects a photo pick that Android interrupted by closing the app. The
+  // app shell reopens the sheet it was for.
+  unawaited(PhotoRecovery.start());
   unawaited(StorageCleanup.removeUnusedPhotos());
   runApp(const WhereWasIApp());
 }

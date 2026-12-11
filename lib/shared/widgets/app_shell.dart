@@ -6,9 +6,13 @@ import 'package:home_widget/home_widget.dart';
 
 import '../../features/home/screens/home_screen.dart';
 import '../../features/library/screens/library_screen.dart';
+import '../../features/library/state/book_repository.dart';
 import '../../features/library/widgets/add_book_sheet.dart';
 import '../../features/onboarding/state/first_run_tour.dart';
+import '../../features/profile/screens/edit_profile_screen.dart';
 import '../../features/profile/screens/profile_screen.dart';
+import '../state/image_storage.dart';
+import '../state/photo_recovery.dart';
 import 'main_nav_bar.dart';
 
 /// App shell wiring the Library (0) — Home (1) — Profile (2) strip.
@@ -28,6 +32,7 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   static const _libraryIndex = 0;
   static const _homeIndex = 1;
+  static const _profileIndex = 2;
 
   final PageController _pageController = PageController(initialPage: _homeIndex);
   StreamSubscription<Uri?>? _widgetTaps;
@@ -48,6 +53,43 @@ class _AppShellState extends State<AppShell> {
     super.initState();
     _pageController.addListener(_publishTab);
     _listenForWidgetTaps();
+    _reopenInterruptedPick();
+  }
+
+  /// When Android closed the app while the photo picker was open, opens the
+  /// sheet the photo was for again, filled in as it was, with the photo.
+  Future<void> _reopenInterruptedPick() async {
+    final recovered = await PhotoRecovery.take();
+    if (recovered == null || !mounted) return;
+    // Wait for the first frame, so the sheet opens over a built screen.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+
+    final draft = recovered.draft;
+    switch (draft.kind) {
+      case PickKind.newBook:
+        _onNavTap(_libraryIndex);
+        await showAddBookSheet(context, recovered: recovered);
+      case PickKind.editBook:
+        final book = await BookRepository.instance
+            .watchById(draft.bookId!)
+            .first;
+        if (!mounted) return;
+        if (book == null) {
+          // The book is gone, so the photo belongs to nothing.
+          await ImageStorage.deleteIfExists(recovered.photoPath);
+          return;
+        }
+        _onNavTap(_libraryIndex);
+        await showAddBookSheet(context, editing: book, recovered: recovered);
+      case PickKind.profile:
+        _onNavTap(_profileIndex);
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => EditProfileScreen(recovered: recovered),
+          ),
+        );
+    }
   }
 
   @override
