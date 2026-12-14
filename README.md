@@ -38,5 +38,5 @@ separate fitness app is planned later.
 
 ## License
 
-TBD
+Where Was I? is free software, licensed under the GNU General Public License v3.0 (see LICENSE). You can use, study, share and change it, and any version you share must stay under the same licence.
 
