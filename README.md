@@ -24,7 +24,7 @@ separate fitness app is planned later.
 
 - **Framework:** Flutter (targeting Flutter 3.44 / Dart 3.12 — verify
   current versions before assuming these are still latest)
-- **Platforms:** macOS, Windows, Linux, iOS, Android
+- **Platforms:** Android, iOS, macOS, Linux
 - **Storage:** Local-only (no cloud sync).
 - **Package ID:** `com.mady.wherewasi`
 

@@ -2,8 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 /// Keeps page content at a comfortable reading width.
 ///
-/// On phones this changes nothing. On wide windows (macOS, Windows, Linux,
-/// tablets) the content stays centered instead of stretching edge to edge.
+/// On phones this changes nothing. On wide windows (macOS, Linux, tablets)
+/// the content stays centered instead of stretching edge to edge.
 class ContentColumn extends StatelessWidget {
   const ContentColumn({super.key, required this.child, this.maxWidth = 560});
 

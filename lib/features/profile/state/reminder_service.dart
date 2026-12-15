@@ -21,8 +21,8 @@ import 'profile_store.dart';
 /// its page, and is scheduled again whenever the reminder settings, the
 /// books or the time zone change, and each time the app comes to the front.
 ///
-/// Reminders work on Android, iOS and macOS. Other systems are left out on
-/// purpose: Linux cannot schedule and Windows cannot repeat.
+/// Reminders work on Android, iOS and macOS. Linux is left out on purpose,
+/// because it cannot schedule them.
 class ReminderService with WidgetsBindingObserver {
   ReminderService._();
 
